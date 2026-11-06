@@ -1,67 +1,139 @@
 import numpy as np
 import matplotlib.pyplot as plt
 
-# 1. ĐỊNH NGHĨA LỚP KALMAN FILTER 1D
+# ============================================================
+# 1. KALMAN FILTER 1D — phiên bản hoàn chỉnh
+# ============================================================
 class KalmanFilter1D:
-    def __init__(self, initial_rssi, R, Q):
-        self.x_est = initial_rssi  # Trạng thái ước lượng ban đầu, mức độ bất định của ước lượng RSSI
-        self.P = 1.0               # Sai số ước lượng ban đầu
-        self.R = R                 # Nhiễu đo lường (Measurement Noise)
-        self.Q = Q                 # Nhiễu quá trình (Process Noise)
-        self.K = 0.0               # Hệ số Kalman Gain
+    """
+    Kalman Filter 1 chiều cho chuỗi RSSI.
+    Giả định trạng thái là hằng số (thiết bị đứng yên tại thời điểm thu thập).
+    """
+    def __init__(self, initial_rssi, R, Q, P0=None, outlier_sigma=3.0):
+        self.x_est = float(initial_rssi)
+        self.P = float(P0) if P0 is not None else float(R)
+        self.R = float(R)          # phương sai nhiễu đo lường
+        self.Q = float(Q)          # phương sai nhiễu quá trình
+        self.K = 0.0
+        self.outlier_sigma = outlier_sigma
+        self.skipped = 0           # đếm số mẫu bị loại
 
     def update(self, z):
-        # Bước 1: Predict (Dự đoán)
+        # --- Loại outlier trước khi cập nhật ---
+        if abs(z - self.x_est) > self.outlier_sigma * np.sqrt(self.R):
+            self.skipped += 1
+            return self.x_est
+
+        # --- Predict ---
         x_pred = self.x_est
         P_pred = self.P + self.Q
 
-        # Bước 2: Update (Cập nhật)
+        # --- Update ---
         self.K = P_pred / (P_pred + self.R)
         self.x_est = x_pred + self.K * (z - x_pred)
-        self.P = (1 - self.K) * P_pred
+        self.P = (1.0 - self.K) * P_pred
 
         return self.x_est
 
-# 2. TẠO DỮ LIỆU GIẢ LẬP (50 EPOCHS)
-np.random.seed(42)
-n_epochs = 50  # Chạy 50 vòng lặp
 
-# Giả sử Tag đứng yên, RSSI chuẩn của 3 Anchor là -65, -75, -85 dBm
-true_rssi = np.array([-65.0, -75.0, -85.0])
-noise_std = 4.0
+# ============================================================
+# 2. HÀM LỌC TOÀN BỘ MẢNG 1 CHIỀU
+# ============================================================
+def filter_rssi_array(raw_array,
+                      R=30.0,
+                      Q=0.5,
+                      warmup=15,
+                      outlier_sigma=3.0,
+                      P0=None):
+    """
+    Lọc một mảng RSSI 1 chiều bằng Kalman 1D.
 
-raw_rssi_anchor1 = true_rssi[0] + np.random.normal(0, noise_std, n_epochs)
-raw_rssi_anchor2 = true_rssi[1] + np.random.normal(0, noise_std, n_epochs)
-raw_rssi_anchor3 = true_rssi[2] + np.random.normal(0, noise_std, n_epochs)
+    Tham số:
+        raw_array     : list/ndarray RSSI thô
+        R             : phương sai nhiễu đo (dBm^2). std ~5.5 dBm -> R=30
+        Q             : phương sai nhiễu quá trình. 0.5 cho phép bám thay đổi vừa
+        warmup        : số mẫu đầu dùng để khởi tạo x_est (trung bình)
+        outlier_sigma : ngưỡng loại outlier (3σ)
+        P0            : phương sai ước lượng ban đầu; None -> dùng R
 
-raw_measurements = list(zip(raw_rssi_anchor1, raw_rssi_anchor2, raw_rssi_anchor3))
+    Trả về:
+        filtered : ndarray cùng độ dài, các mẫu warmup đầu giữ nguyên raw
+        kf       : đối tượng KalmanFilter1D (để xem K, P, skipped)
+    """
+    raw_array = np.asarray(raw_array, dtype=float)
+    n = len(raw_array)
+    if n == 0:
+        return np.array([]), None
 
-# 3. CHẠY KALMAN FILTER & IN LOG TỪNG EPOCH
-R_val = 16.0
-Q_val = 0.1
+    warmup = min(warmup, n)
+    init_val = float(np.mean(raw_array[:warmup])) if warmup > 0 else raw_array[0]
 
-kf1 = KalmanFilter1D(initial_rssi=raw_measurements[0][0], R=R_val, Q=Q_val)
-kf2 = KalmanFilter1D(initial_rssi=raw_measurements[0][1], R=R_val, Q=Q_val)
-kf3 = KalmanFilter1D(initial_rssi=raw_measurements[0][2], R=R_val, Q=Q_val)
+    kf = KalmanFilter1D(init_val, R=R, Q=Q, P0=P0, outlier_sigma=outlier_sigma)
 
-filtered_anchor1, filtered_anchor2, filtered_anchor3 = [], [], []
+    filtered = np.empty(n, dtype=float)
+    # Các mẫu warm-up giữ nguyên raw (chưa đủ tin cậy để lọc)
+    filtered[:warmup] = raw_array[:warmup]
 
+    # Đưa các mẫu warm-up qua bộ lọc để cập nhật trạng thái
+    for i in range(warmup):
+        kf.update(raw_array[i])
 
-print(f"{'Epoch':^5} | {'Raw Input [A1, A2, A3] (dBm)':^32} | {'Kalman Output [A1, A2, A3] (dBm)':^34} | {'Gain K':^8} | {'Error P':^8}")
-print("-" * 97)
+    # Lọc phần còn lại
+    for i in range(warmup, n):
+        filtered[i] = kf.update(raw_array[i])
 
-for epoch, z in enumerate(raw_measurements, 1):
-    f1 = kf1.update(z[0])
-    f2 = kf2.update(z[1])
-    f3 = kf3.update(z[2])
-
-    filtered_anchor1.append(f1)
-    filtered_anchor2.append(f2)
-    filtered_anchor3.append(f3)
+    return filtered, kf
 
 
-    raw_str = f"[{z[0]:6.2f}, {z[1]:6.2f}, {z[2]:6.2f}]"
-    filt_str = f"[{f1:6.2f}, {f2:6.2f}, {f3:6.2f}]"
+# ============================================================
+# 3. DEMO VỚI DỮ LIỆU GIẢ LẬP
+# ============================================================
+if _name_ == "_main_":
+    np.random.seed(42)
 
+    # Giả lập: một anchor, thiết bị đứng yên, RSSI chuẩn -75 dBm
+    n_epochs = 200
+    true_rssi = -75.0
+    noise_std = 5.5          # khớp với dao động thực ±5–6 dBm
+    raw = true_rssi + np.random.normal(0, noise_std, n_epochs)
 
-    print(f"{epoch:^5d} | {raw_str:^32} | {filt_str:^34} | {kf1.K:^8.4f} | {kf1.P:^8.4f}")
+    # Thêm vài outlier để kiểm tra bộ lọc
+    outlier_idx = [40, 90, 150]
+    raw[outlier_idx] = [-95, -58, -92]
+
+    # --- Lọc ---
+    filtered, kf = filter_rssi_array(
+        raw, R=30.0, Q=0.5, warmup=15, outlier_sigma=3.0
+    )
+
+    # --- In log ---
+    print(f"{'Epoch':^5} | {'Raw':^9} | {'Filtered':^10} | {'K':^8} | {'P':^8}")
+    print("-" * 50)
+    # In cách quãng để log gọn
+    for i in range(0, n_epochs, 10):
+        print(f"{i+1:^5d} | {raw[i]:^9.2f} | {filtered[i]:^10.2f} | "
+              f"{kf.K:^8.4f} | {kf.P:^8.4f}")
+
+    # --- Thống kê ---
+    print("\n=== THỐNG KÊ ===")
+    print(f"Số mẫu            : {n_epochs}")
+    print(f"Outlier bị loại   : {kf.skipped}")
+    print(f"Raw      mean/std : {raw.mean():.2f} / {raw.std():.2f}")
+    print(f"Filtered mean/std : {filtered.mean():.2f} / {filtered.std():.2f}")
+    print(f"Giá trị cuối      : {filtered[-1]:.2f} dBm (true = {true_rssi})")
+
+    # --- Vẽ đồ thị ---
+    plt.figure(figsize=(11, 5))
+    plt.plot(raw, label="Raw RSSI", alpha=0.45, color="gray")
+    plt.plot(filtered, label="Kalman 1D", linewidth=2, color="C0")
+    plt.axhline(true_rssi, linestyle="--", color="green",
+                label=f"True RSSI ({true_rssi} dBm)")
+    plt.scatter(outlier_idx, raw[outlier_idx], color="red", zorder=5,
+                label="Outlier")
+    plt.xlabel("Epoch")
+    plt.ylabel("RSSI (dBm)")
+    plt.title("Kalman Filter 1D cho chuỗi RSSI (mảng 1 chiều)")
+    plt.legend()
+    plt.grid(alpha=0.3)
+    plt.tight_layout()
+    plt.show()
