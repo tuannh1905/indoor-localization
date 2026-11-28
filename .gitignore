@@ -1,0 +1,8 @@
+.venv/
+__pycache__/
+*.py[cod]
+reports/
+data/*.csv
+models/*.joblib
+models/*.pkl
+firmware/tag_esp32s3/secrets.h
