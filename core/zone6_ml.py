@@ -1,11 +1,11 @@
 """
-BỘ ĐỊNH VỊ PHÂN LOẠI 6 ZONE CHÍNH — RANDOM FOREST (150 CÂY) + `EnvP75-6` (6 ĐẶC TRƯNG) + MA TRẬN 6×6
-(Chế độ chốt tâm Zone: vị trí hiển thị cố định tại tâm Zone đang đứng, tối ưu tốc độ & độ bền dịch mức ±3 dB)
+BỘ ĐỊNH VỊ PHÂN LOẠI 6 ZONE CHÍNH — RANDOM FOREST (150 CÂY) + `EnvMax-6` (6 ĐẶC TRƯNG) + MA TRẬN 6×6
+(Chế độ chốt tâm Zone: vị trí hiển thị cố định tại tâm Zone đang đứng, tối ưu độ chuẩn & độ bền ±3 dB)
 
-Thiết kế 6 đặc trưng tinh gọn không dư thừa (`EnvP75-6`) trên kênh `rssi_max` on-chip từ Tag 400ms
-(tự động fallback sang `rssi` khi dùng file CSV 3 cột cũ):
-  • 3× Upper-Quartile p75(W) của [A1, A2, A3] (`p1, p2, p3`)         -> bám đỉnh sóng mạnh, miễn nhiễm deep-fade.
-  • 3× Hiệu cặp đường bao (`p1 - p2`, `p1 - p3`, `p2 - p3`)          -> kháng lệch mức sóng chung (±3 dB) khi xoay người.
+Thiết kế 6 đặc trưng tối giản (`EnvMax-6`) bằng lấy ĐỈNH MAX trên cửa sổ trượt `W = 5` khung (`2.0 s` @ `400 ms`)
+của kênh `rssi_max` on-chip (tự động fallback sang `rssi` khi dùng file CSV 3 cột cũ):
+  • 3× Đỉnh đường bao Max(W) của [A1, A2, A3] (`m1, m2, m3`)         -> bám tia truyền thẳng (LOS), loại bỏ suy hao đa đường.
+  • 3× Hiệu cặp đỉnh (`m1 - m2`, `m1 - m3`, `m2 - m3`)               -> kháng lệch mức sóng chung (±3 dB) khi xoay người.
 
 Gia cố độ bền thực tế:
   • Missing-Floor (`-92.0 dBm`) sau `>= 2` khung mất gói liên tiếp (tránh giữ giá trị cũ khi vào WC).
@@ -37,8 +37,8 @@ DEFAULT_WALK_6Z_CSV = os.path.join(os.path.dirname(DEFAULT_6Z_CSV), "walk_6zones
 
 class WindowFeatureExtractor:
     """
-    Trích xuất 6 đặc trưng `EnvP75-6` thời gian thực cho [A1, A2, A3] (NaN-safe + Missing-Floor).
-    Khi `use_chip_max=True`, dùng trực tiếp `rssi_max` từ chip Tag 400ms làm tín hiệu chính.
+    Trích xuất 6 đặc trưng `EnvMax-6` thời gian thực cho [A1, A2, A3] (NaN-safe + Missing-Floor).
+    Lấy giá trị lớn nhất Max(W) trên kênh `rssi_max` từ chip Tag 400ms (tự fallback `rssi` ở CSV cũ).
     """
 
     NUM_FEATURES = 6
@@ -63,7 +63,7 @@ class WindowFeatureExtractor:
     def reset(self):
         self._bufs = [deque(maxlen=self.window) for _ in range(self.num_anchors)]
         self._miss_cnt = [0] * self.num_anchors
-        self._last_p75 = self.init_rssi.copy()
+        self._last_max = self.init_rssi.copy()
 
     def update(self, raw_vec, max_vec=None):
         for k in range(self.num_anchors):
@@ -82,18 +82,17 @@ class WindowFeatureExtractor:
                     self._bufs[k].append(self.missing_floor)
 
             if len(self._bufs[k]) > 0:
-                arr = np.asarray(self._bufs[k], dtype=float)
-                self._last_p75[k] = float(np.percentile(arr, 75))
+                self._last_max[k] = float(np.max(self._bufs[k]))
 
-        ep = self._last_p75
+        em = self._last_max
         feat = np.array(
             [
-                ep[0], ep[1], ep[2],
-                ep[0] - ep[1], ep[0] - ep[2], ep[1] - ep[2],
+                em[0], em[1], em[2],
+                em[0] - em[1], em[0] - em[2], em[1] - em[2],
             ],
             dtype=float,
         )
-        return feat, ep.copy()
+        return feat, em.copy()
 
 
 def extract_sequence_features(
@@ -181,7 +180,7 @@ class Zone6MLLocalizer:
 
     def display_name(self):
         extra = "+Walk" if self.fit_info.get("used_walk_data") else ""
-        src = "ChipMax" if self.use_chip_max else "RSSI"
+        src = "Max" if self.use_chip_max else "RSSI"
         return f"6-Zone ML: RF-150{extra} (6F-{src}-W{self.window}, Fixed Center)"
 
     def reset(self):
@@ -279,7 +278,7 @@ class Zone6MLLocalizer:
             np.any(np.isfinite(raw_vec))
             or (max_vec is not None and np.any(np.isfinite(max_vec)))
         )
-        feat, p75_vec = self.extractor.update(raw_vec, max_vec=max_vec)
+        feat, max_vec_out = self.extractor.update(raw_vec, max_vec=max_vec)
 
         any_floor = any(c >= self.extractor.missing_after for c in self.extractor._miss_cnt)
         if has_any or any_floor:
@@ -329,7 +328,7 @@ class Zone6MLLocalizer:
             "zone_prob": round(zone_prob, 4),
             "belief": self.belief.copy(),
             "filtered_rssi": {
-                aid: (round(float(p75_vec[k]), 2) if np.isfinite(p75_vec[k]) else None)
+                aid: (round(float(max_vec_out[k]), 2) if np.isfinite(max_vec_out[k]) else None)
                 for k, aid in enumerate(self.anchor_ids)
             },
             "latency_ms": round((time.perf_counter() - t0) * 1000.0, 4),

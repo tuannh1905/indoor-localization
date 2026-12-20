@@ -1,6 +1,6 @@
 # BLE RSSI Indoor Localization — Phiên bản 6 Zone (RandomForest 6F + Chốt tâm Zone)
 
-Hệ thống định vị trong nhà bằng **BLE RSSI (3 Anchor ESP32 + 1 Tag ESP32-S3)** trên mặt bằng thực tế `5.32 m × 3.28 m`, phân loại **6 Zone** chốt cứng tâm Zone bằng **RandomForest (`150` cây) + 6 đặc trưng `EnvP75-6` (`rssi_max` on-chip) + Ma trận chuyển `6×6`**.
+Hệ thống định vị trong nhà bằng **BLE RSSI (3 Anchor ESP32 + 1 Tag ESP32-S3)** trên mặt bằng thực tế `5.32 m × 3.28 m`, phân loại **6 Zone** chốt cứng tâm Zone bằng **RandomForest (`150` cây) + 6 đặc trưng `EnvMax-6` (Max trên `rssi_max` on-chip) + Ma trận chuyển `6×6`**.
 
 ## 1. Kiến trúc phần cứng & Bố cục 6 Zone
 - **3 Anchor ESP32 DevKit V1** phát iBeacon đồng bộ **`+3 dBm`**, chu kỳ quảng bá lệch pha chống đụng gói:
@@ -24,7 +24,7 @@ indoor localization/
 ├── main_server.py                # CLI giám sát RSSI thô & phương sai từ MQTT
 ├── core/
 │   ├── __init__.py
-│   ├── zone6_ml.py               # Bộ phân loại chính: RandomForest (150 cây) + EnvP75-6 + 6×6 HMM
+│   ├── zone6_ml.py               # Bộ phân loại chính: RandomForest (150 cây) + EnvMax-6 + 6×6 HMM
 │   └── zone6_hmm.py              # Baseline đối chiếu: Fingerprint (rssi_max) + 6×6 HMM
 ├── data/
 │   └── rf_6zones.csv             # Dữ liệu chuẩn 6 Zone (+3 dBm / 400ms on-chip stats)
