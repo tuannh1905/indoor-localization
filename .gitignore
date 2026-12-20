@@ -5,4 +5,6 @@ reports/
 data/*.csv
 models/*.joblib
 models/*.pkl
+firmware/anchor_esp32/build/
+firmware/tag_esp32s3/build/
 firmware/tag_esp32s3/secrets.h

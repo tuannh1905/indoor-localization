@@ -1,79 +1,62 @@
-# HỆ THỐNG ĐỊNH VỊ TRONG NHÀ (IPS) BLE RSSI - HỒI QUY TRỰC TIẾP & HMM
-**Đồ án Hệ thống Nhúng & Định vị Trong nhà - Nhóm 13**
+# BLE RSSI Indoor Localization — Phiên bản 6 Zone (ML Ensemble + Chốt tâm Zone)
 
-> 📄 **Tài liệu Báo cáo Thiết kế Tổng thể:** [BAO_CAO_WORKFLOW_NANG_CAP.md](file:///d:/Project/indoor%20localization/BAO_CAO_WORKFLOW_NANG_CAP.md).
-> *(Kiến trúc phần cứng chuẩn: **3 Anchor ESP32 DevKit V1 PHÁT iBeacon cố định** → **1 Node Tag ESP32-S3 THU & gom mảng `[A1, A2, A3]`** gửi qua Serial hoặc WiFi/MQTT về Server xử lý.)*
+Hệ thống định vị trong nhà bằng **BLE RSSI (3 Anchor ESP32 + 1 Tag ESP32-S3)** trên mặt bằng thực tế `5.32 m × 3.28 m`, phân loại **6 Zone** chốt cứng tâm Zone bằng **ML Soft-Voting Ensemble (`RF + ET + SVM`) + 14 đặc trưng `EnvDiff-14` (`rssi_max` on-chip) + Ma trận chuyển `6×6`**.
 
----
+## 1. Kiến trúc phần cứng & Bố cục 6 Zone
+- **3 Anchor ESP32 DevKit V1** phát iBeacon đồng bộ **`+3 dBm`**, chu kỳ quảng bá lệch pha chống đụng gói:
+  - `A1 (5.32, 2.68)`: Cuối hành lang bếp, cạnh cửa ra vào & tủ bếp (`25–33 ms`)
+  - `A2 (0.00, 3.28)`: Góc dưới-trái phòng chính (`29–37 ms`)
+  - `A3 (0.00, 0.00)`: Góc trên-trái phòng chính (`31–41 ms`)
+- **1 Tag ESP32-S3** quét BLE (`ESP_COEX_PREFER_BT`, MQTT 1 chiều, `SCAN_DURATION_MS = 5 phút`) và lọc thống kê on-chip mỗi **`400 ms` (`2.5 Hz`)** xuất `rssi` (Median), `rssi_max` (Upper-Envelope), `rssi_iqr` (p75–p25), `counts` lên topic `ips/tag/rssi`.
+- **6 Zone đi lại được** (`config.ZONE6_RECTS`):
+  - `Z0`: Phòng chính — Trên-Trái (gần `A3`)
+  - `Z1`: Phòng chính — Trên-Phải (cạnh Tủ)
+  - `Z2`: Phòng chính — Dưới-Trái (gần `A2`)
+  - `Z3`: Phòng chính — Dưới-Phải (lối ra hành lang)
+  - `Z4`: Hành lang Bếp & Cửa ra vào (gần `A1`)
+  - `Z5`: Phòng tắm / WC
 
-## 1. Cấu trúc Thư mục Dự án Hiện tại
-
+## 2. Cấu trúc thư mục
 ```text
-d:\Project\indoor localization\
-├── config.py                     # Cấu hình phòng, vị trí Anchor, MQTT (ips/tag/rssi)
+indoor localization/
+├── config.py                     # Mặt bằng 5.32×3.28m, vật cản, tọa độ 3 Anchor & 6 Zone
+├── run_gui.py                    # Dashboard trực quan 6 Zone (Pygame + MQTT live)
+├── main_server.py                # CLI giám sát RSSI thô & phương sai từ MQTT
 ├── core/
-│   ├── localizer.py              # Khung Hồi quy Trực tiếp Tọa độ (KNN, RF, MLP, SVR + Preprocessors + Sliding Window)
-│   ├── ml_model.py               # Mô hình phân loại Zone (GNB / Softmax KNN)
-│   └── hmm_filter.py             # Bộ lọc HMM Forward Recursive Filter
-├── tools/
-│   ├── mock_anchor_publisher.py  # Giả lập Tag ESP32-S3 phát JSON [A1, A2, A3] lên MQTT
-│   └── analyze_calibration.py    # Phân tích phương sai nhiễu R, hồi quy Path Loss & vẽ biểu đồ
+│   ├── __init__.py
+│   ├── zone6_ml.py               # Bộ phân loại chính: Ensemble (RF+ET+SVM) + EnvDiff-14 + 6×6 HMM
+│   └── zone6_hmm.py              # Baseline đối chiếu: Fingerprint (rssi_max) + 6×6 HMM
+├── data/
+│   └── rf_6zones.csv             # Dữ liệu chuẩn 6 Zone (+3 dBm / 400ms on-chip stats)
 ├── firmware/
-│   ├── tag_esp32s3/              # Tag ESP32-S3 (THU BLE iBeacon, gom mảng [A1, A2, A3] mỗi 200ms)
-│   ├── anchor_esp32/             # 3 Anchor ESP32 DevKit V1 (PHÁT iBeacon +9 dBm, Minor = 1/2/3, 100ms)
-│   ├── esp32_ble_transmitter/    # Firmware test phát BLE cho ESP32 thường
-│   └── esp32_ble_receiver/       # Firmware test thu BLE & đo phương sai nhiễu R trên Serial
-├── data_collector.py             # Thu mẫu 3 chế độ: Đo nhiễu R / 12 Zones / Tọa độ (x, y) tự do
-├── evaluate.py                   # Benchmark các tổ hợp mô hình & xuất biểu đồ CDF / Heatmap / Quỹ đạo
-├── main_server.py                # Server giám sát MQTT & in Mean / Std / Variance R theo thời gian thực
-├── run_gui.py                    # Dashboard Pygame theo dõi trạng thái Anchor và thống kê nhiễu RSSI
-└── requirements.txt              # Các thư viện Python cần thiết
+│   ├── anchor_esp32/             # Firmware phát iBeacon +3 dBm lệch pha cho 3 Anchor
+│   └── tag_esp32s3/              # Firmware quét BLE & thống kê on-chip 400ms cho Tag
+└── tools/
+    ├── collect_6zones.py         # Thu dữ liệu 6 Zone, Live Monitor, Walk-Test & 5-Fold CV
+    ├── test_zone6.py             # Kiểm thử & benchmark bộ định vị 6 Zone
+    ├── mock_anchor_publisher.py  # Giả lập Tag gửi MQTT chuẩn format 400ms
+    └── mosquitto_lan.conf        # Cấu hình MQTT Broker LAN
 ```
 
----
+## 3. Quy trình sử dụng
 
-## 2. Cài đặt Môi trường Python
-
+### Bước 1: Thu dữ liệu 6 Zone (`150` khung ≈ `60 giây` / Zone ở `400 ms`)
 ```powershell
-python -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+.\.venv\Scripts\python.exe tools\collect_6zones.py
 ```
+- Chọn `[1]` để thu mới toàn bộ 6 Zone vào `data/rf_6zones.csv`.
+- Chọn `[2]` để đo cập nhật lại lẻ 1–2 Zone nếu cần.
+- Chọn `[3]` để xem báo cáo ma trận tách sóng `6×6` trên `rssi_max` và benchmark 5-Fold Block CV.
+- Chọn `[4]` để xem Live Monitor (`cur / med / σ / cnt / null%`).
+- Chọn `[5]` để ghi bài đi bộ thực tế vào `data/walk_6zones.csv` (ML sẽ tự gộp thêm khi train).
 
----
+### Bước 2: Chạy Dashboard định vị live
+```powershell
+.\.venv\Scripts\python.exe run_gui.py
+```
+- Phím tắt trong cửa sổ: **`[V]`** đổi nóng `ml / fingerprint`, **`[Z]`** bật/tắt 6 Zone, **`[H]`** heatmap, **`[C]`** vòng RF, **`[R]`** reset, **`[ESC]`** thoát.
 
-## 3. Chạy Thử nghiệm Ngay (Không cần Phần cứng)
-
-1. **Chạy benchmark & xuất biểu đồ cho nhánh Hồi quy Trực tiếp Tọa độ:**
-   ```powershell
-   .\.venv\Scripts\python.exe evaluate.py --synthetic-demo
-   ```
-   Kết quả biểu đồ được lưu tại `reports/` (`cdf_error.png`, `spatial_error_heatmap.png`, `trajectory_comparison.png`).
-
-2. **Kiểm thử phân tích phương sai nhiễu & Path Loss:**
-   ```powershell
-   .\.venv\Scripts\python.exe tools/analyze_calibration.py --demo
-   ```
-
-3. **Kiểm thử giả lập gói tin MQTT từ Tag ESP32-S3:**
-   ```powershell
-   .\.venv\Scripts\python.exe tools/mock_anchor_publisher.py --dry-run --steps 5
-   ```
-
----
-
-## 4. Quy trình Triển khai Phần cứng & Thu thập Dữ liệu Thực tế
-
-1. **Nạp Firmware ESP32 (Chuẩn ESP32 Core v4.0.0):**
-   - **Tag ESP32-S3 (THU):** Mở [tag_esp32s3.ino](file:///d:/Project/indoor%20localization/firmware/tag_esp32s3/tag_esp32s3.ino), chọn board `ESP32S3 Dev Module`. Mặc định xuất JSON `[A1, A2, A3]` qua Serial (`115200` baud). Khi truyền không dây, cài `PubSubClient`, điền WiFi/IP Broker và đặt `#define ENABLE_MQTT 1`.
-   - **3 Anchor ESP32 DevKit V1 (PHÁT):** Mở [anchor_esp32.ino](file:///d:/Project/indoor%20localization/firmware/anchor_esp32/anchor_esp32.ino), chọn board `ESP32 Dev Module`, lần lượt đổi `#define ANCHOR_INDEX` thành `1`, `2`, `3` rồi nạp cho 3 mạch (không cần WiFi/MQTT).
-2. **Đo nhiễu thực tế & Thu dữ liệu tọa độ `(x, y)`:**
-   ```powershell
-   .\.venv\Scripts\python.exe data_collector.py
-   ```
-   - Chế độ `[1]`: Thu `data/noise_calibration.csv` tại các mốc tĩnh để tính phương sai `R = σ²`.
-   - Chế độ `[2]` / `[3]`: Thu `data/fingerprint_dataset.csv` kèm cột `x, y` theo tâm 12 Zones hoặc tọa độ tự do.
-3. **Phân tích dữ liệu thật & Train/Đánh giá mô hình:**
-   ```powershell
-   .\.venv\Scripts\python.exe tools/analyze_calibration.py
-   .\.venv\Scripts\python.exe evaluate.py
-   ```
+### Bước 3: Chạy kiểm thử tự động
+```powershell
+.\.venv\Scripts\python.exe tools\test_zone6.py
+```

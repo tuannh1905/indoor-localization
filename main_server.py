@@ -1,7 +1,7 @@
 """
 SERVER GIÁM SÁT MQTT & THỐNG KÊ NHIỄU THỰC TẾ (CENTRAL IPS MQTT MONITOR)
 Lắng nghe mảng [A1, A2, A3] từ Tag ESP32-S3 (ips/tag/rssi) hoặc từng Anchor lẻ (ips/anchors/+).
-Gom cửa sổ 200ms (reset buffer mỗi nhịp) -> Theo dõi ONLINE/OFFLINE và tính Mean, Std, Variance R.
+Gom cửa sổ theo `config.SAMPLE_WINDOW_MS` (400ms = 2.5Hz) -> Theo dõi ONLINE/OFFLINE và tính Mean, Std, Variance R.
 """
 
 from collections import deque
@@ -80,7 +80,7 @@ class CentralIPSServer:
         - Đọc và xóa buffer (chống lặp dữ liệu cũ khi mất gói).
         - In RSSI mới nhất, trạng thái ONLINE/OFFLINE, Mean, Std, Variance R.
         """
-        print("[Monitor] Vòng lặp giám sát RSSI & Phương sai đang chạy (Chu kỳ 200ms)...")
+        print(f"[Monitor] Vòng lặp giám sát RSSI & Phương sai đang chạy (Chu kỳ {config.SAMPLE_WINDOW_MS}ms)...")
         interval = config.SAMPLE_WINDOW_MS / 1000.0
 
         while self.is_running:

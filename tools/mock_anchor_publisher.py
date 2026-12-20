@@ -1,7 +1,7 @@
 """
 BỘ GIẢ LẬP TAG THU PHÁT GÓI TIN MQTT (MOCK TAG PUBLISHER)
-Giả lập Node Tag ESP32-S3 thu RSSI từ các Anchor phát iBeacon và đẩy 1 gói JSON tổng hợp
-[A1, A2, A3] mỗi 200ms lên topic config.MQTT_TAG_TOPIC (ips/tag/rssi).
+Giả lập Node Tag ESP32-S3 thu RSSI từ các Anchor phát iBeacon (+3 dBm) và đẩy 1 gói JSON
+thống kê on-chip (rssi=med, rssi_max, rssi_iqr, counts) mỗi 400ms lên `ips/tag/rssi`.
 """
 
 import argparse
@@ -18,19 +18,25 @@ import config
 
 
 def simulate_anchor_window(tag_x, tag_y, anchor_pos, noise_std=3.0):
-    """Mô phỏng 1 cửa sổ 200ms gồm ~2 gói BLE iBeacon (100ms/gói)."""
+    """Mô phỏng 1 cửa sổ 400ms gồm ~10 gói BLE iBeacon (chu kỳ lệch pha 25-41ms)."""
     ax, ay = anchor_pos
     dist = max(0.25, math.hypot(tag_x - ax, tag_y - ay))
     mean_rssi = config.RSSI_AT_1M - 10.0 * config.PATH_LOSS_EXPONENT * math.log10(dist)
 
+    n_pkts = int(np.random.randint(8, 13))
     samples = []
-    for _ in range(2):
+    for _ in range(n_pkts):
         shadowing = float(np.random.normal(0.0, noise_std))
         fading = -float(abs(np.random.rayleigh(scale=1.2)))
-        outlier = float(np.random.choice([0.0, -10.0, 6.0], p=[0.96, 0.02, 0.02]))
-        samples.append(mean_rssi + shadowing + fading + outlier)
+        outlier = float(np.random.choice([0.0, -10.0, 4.0], p=[0.95, 0.03, 0.02]))
+        samples.append(round(mean_rssi + shadowing + fading + outlier))
 
-    return round(sum(samples) / len(samples), 1), len(samples)
+    samples.sort()
+    n = len(samples)
+    med = float(samples[n // 2]) if (n % 2 == 1) else 0.5 * (samples[n // 2 - 1] + samples[n // 2])
+    max_v = float(samples[-1])
+    iqr_v = float(samples[(3 * (n - 1)) // 4] - samples[n // 4])
+    return round(med, 1), round(max_v, 1), round(iqr_v, 1), n
 
 
 def get_tag_position(args, step_idx, dt):
@@ -105,19 +111,26 @@ def main():
             ts_ms = int(t0 * 1000) & 0xFFFFFFFF
 
             rssi_dict = {}
+            rssi_max_dict = {}
+            rssi_iqr_dict = {}
             vector = []
             counts = {}
             for aid in config.ANCHOR_IDS:
-                avg_rssi, cnt = simulate_anchor_window(
+                med_rssi, max_rssi, iqr_rssi, cnt = simulate_anchor_window(
                     tag_x, tag_y, config.ANCHORS[aid]["pos"], noise_std=args.noise_std
                 )
-                rssi_dict[aid] = avg_rssi
-                vector.append(avg_rssi)
+                rssi_dict[aid] = med_rssi
+                rssi_max_dict[aid] = max_rssi
+                rssi_iqr_dict[aid] = iqr_rssi
+                vector.append(med_rssi)
                 counts[aid] = cnt
 
             payload = {
                 "tag_id": "TAG_S3",
+                "seq": step + 1,
                 "rssi": rssi_dict,
+                "rssi_max": rssi_max_dict,
+                "rssi_iqr": rssi_iqr_dict,
                 "vector": vector,
                 "counts": counts,
                 "ts": ts_ms,
