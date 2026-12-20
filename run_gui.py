@@ -4,7 +4,7 @@ Hiển thị bản đồ tỷ lệ 1:1 theo bản vẽ đo đạc, vùng cấm �
 6 ô Zone đi lại được (tô màu theo xác suất & đánh dấu Zone đang đứng) và giám sát 3 Anchor BLE.
 
 Chạy trực tiếp:
-  python run_gui.py                         (mặc định chế độ ml Ensemble 14F từ data/rf_6zones.csv)
+  python run_gui.py                         (mặc định chế độ ml RF-150 6F từ data/rf_6zones.csv)
   python run_gui.py --mode fingerprint      (chế độ đối chiếu Fingerprint)
 
 Phím tắt:

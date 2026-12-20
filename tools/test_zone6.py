@@ -1,6 +1,6 @@
 """
 Unit test & benchmark cho hệ thống phân loại 6 Zone chốt cứng tâm Zone:
-  - `core/zone6_ml.py`: Ensemble (RF + ET + Calibrated SVM) + `EnvDiff-14` (`rssi_max` on-chip) + Missing-Floor + 6×6 HMM.
+  - `core/zone6_ml.py`: RandomForest (150 cây) + `EnvP75-6` (6 đặc trưng trên `rssi_max` on-chip) + Missing-Floor + 6×6 HMM.
   - `core/zone6_hmm.py`: Fingerprint đối chiếu (`rssi_max`) + 6×6 HMM.
 """
 
@@ -31,19 +31,20 @@ def test_symmetric_median_and_missing_floor():
     o_nan = flt.update([np.nan, -55.0, -52.0])
     assert np.isnan(o_nan[0]) and np.isfinite(o_nan[1])
 
-    # Kiểm chứng Missing-Floor của EnvDiff-14: mất 1 khung giữ nguyên, mất >= 2 khung kéo dần về -92 dBm
+    # Kiểm chứng Missing-Floor của EnvP75-6: mất 1 khung giữ nguyên, mất >= 2 khung kéo dần về -92 dBm
     ext = WindowFeatureExtractor(num_anchors=3, window=3, use_chip_max=True, missing_floor=-92.0, missing_after=2)
     f0, m0 = ext.update([-55.0, -60.0, -52.0], max_vec=[-52.0, -58.0, -50.0])
-    assert len(f0) == 14
+    assert len(f0) == 6
     assert abs(m0[2] - (-50.0)) < 1e-6
     # Mất 1 khung ở A3 -> chưa áp missing_floor
     _, m1 = ext.update([-55.0, -60.0, np.nan], max_vec=[-52.0, -58.0, np.nan])
     assert abs(m1[2] - (-50.0)) < 1e-6
-    # Mất tiếp 2 khung nữa ở A3 -> đẩy -92 dBm vào buffer và kéo trung vị A3 xuống -92 dBm
+    # Mất tiếp 3 khung nữa ở A3 -> đẩy -92 dBm đầy bộ đệm W=3 và kéo p75 A3 xuống -92 dBm
     ext.update([-55.0, -60.0, np.nan], max_vec=[-52.0, -58.0, np.nan])
-    _, m3 = ext.update([-55.0, -60.0, np.nan], max_vec=[-52.0, -58.0, np.nan])
-    assert m3[2] <= -90.0, f"Kỳ vọng Missing-Floor kéo A3 xuống <= -90 dBm, nhận {m3[2]}"
-    print("[PASS] test_symmetric_median_and_missing_floor (14F + Missing-Floor OK)")
+    ext.update([-55.0, -60.0, np.nan], max_vec=[-52.0, -58.0, np.nan])
+    _, m4 = ext.update([-55.0, -60.0, np.nan], max_vec=[-52.0, -58.0, np.nan])
+    assert m4[2] <= -90.0, f"Kỳ vọng Missing-Floor kéo A3 xuống <= -90 dBm, nhận {m4[2]}"
+    print("[PASS] test_symmetric_median_and_missing_floor (6F EnvP75 + Missing-Floor OK)")
 
 
 def test_fixed_zone_center_and_transition_matrix():
@@ -199,8 +200,8 @@ def test_5fold_block_cv_accuracy():
     pz_ml = " ".join(f"Z{z}:{100.0 * cm_ml[z, z] / max(1, int(cm_ml[z].sum())):.0f}%" for z in range(6))
     pz_fp = " ".join(f"Z{z}:{100.0 * cm_fp[z, z] / max(1, int(cm_fp[z].sum())):.0f}%" for z in range(6))
 
-    assert acc_ml >= 75.0, f"ML Ensemble 5-Fold Block CV quá thấp: {acc_ml:.1f}% < 75%"
-    print(f"[PASS] ML Ensemble 14F 5-Fold CV = {acc_ml:.1f}% | {pz_ml}")
+    assert acc_ml >= 78.0, f"RF-150 6F 5-Fold Block CV quá thấp: {acc_ml:.1f}% < 78%"
+    print(f"[PASS] RF-150 (6F)     5-Fold CV = {acc_ml:.1f}% | {pz_ml}")
     print(f"[INFO] Fingerprint     5-Fold CV = {acc_fp:.1f}% | {pz_fp}")
 
 

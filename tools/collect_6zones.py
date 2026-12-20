@@ -376,7 +376,7 @@ def analyze_6zones_csv(csv_path=DEFAULT_6Z_CSV):
                 os.remove(tmp_csv)
 
         print(f"\n2) BENCHMARK ĐỘC LẬP 5-FOLD BLOCK CV (không rò rỉ thời gian | W={win_used}):")
-        for label, cm in [("ml (Ens14F)", cm_ml), ("fingerprint", cm_fp)]:
+        for label, cm in [("ml (RF-6F)", cm_ml), ("fingerprint", cm_fp)]:
             acc = 100.0 * float(np.trace(cm)) / max(1, int(np.sum(cm)))
             per_z = [f"Z{z}:{100.0 * cm[z, z] / max(1, int(cm[z].sum())):3.0f}%" for z in range(config.NUM_ZONES_6)]
             print(f"  • {label:11s} | Accuracy = {acc:5.1f}% | " + " ".join(per_z))

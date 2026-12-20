@@ -1,20 +1,15 @@
 """
-BỘ ĐỊNH VỊ PHÂN LOẠI 6 ZONE CHÍNH — ML ENSEMBLE (RF + ET + SVM) + `EnvDiff-14` + MA TRẬN 6×6
-(Chế độ chốt tâm Zone: vị trí hiển thị cố định tại tâm Zone đang đứng, tập trung tối đa vào độ chuẩn Zone)
+BỘ ĐỊNH VỊ PHÂN LOẠI 6 ZONE CHÍNH — RANDOM FOREST (150 CÂY) + `EnvP75-6` (6 ĐẶC TRƯNG) + MA TRẬN 6×6
+(Chế độ chốt tâm Zone: vị trí hiển thị cố định tại tâm Zone đang đứng, tối ưu tốc độ & độ bền dịch mức ±3 dB)
 
-Thiết kế 14 đặc trưng không dư thừa (`EnvDiff-14`) trên kênh `rssi_max` on-chip từ Tag 400ms
+Thiết kế 6 đặc trưng tinh gọn không dư thừa (`EnvP75-6`) trên kênh `rssi_max` on-chip từ Tag 400ms
 (tự động fallback sang `rssi` khi dùng file CSV 3 cột cũ):
-  • 3× Median(W) của đường bao sóng [A1, A2, A3] (`e`)        -> mức nền ổn định, miễn nhiễm deep-fade.
-  • 3× Upper-Quartile p75(W) của [A1, A2, A3] (`ep`)          -> hình dáng đỉnh sóng, tách mạnh Z1 vs Z2.
-  • 3× Hiệu cặp mức nền (e1-e2, e1-e3, e2-e3)                 -> kháng lệch mức sóng chung khi xoay người.
-  • 3× Hiệu cặp đỉnh sóng (ep1-ep2, ep1-ep3, ep2-ep3)         -> tăng độ sắc nét ranh giới phòng chính.
-  • 1× Năng lượng trung bình phòng `(e1 + e2 + e3) / 3`       -> tách gọn Phòng tắm Z5 sau tường gạch.
-  • 1× Biên độ thống trị `max(ep) - second_max(ep)`           -> tách vùng gần Anchor (Z0, Z4) khỏi vùng giữa.
+  • 3× Upper-Quartile p75(W) của [A1, A2, A3] (`p1, p2, p3`)         -> bám đỉnh sóng mạnh, miễn nhiễm deep-fade.
+  • 3× Hiệu cặp đường bao (`p1 - p2`, `p1 - p3`, `p2 - p3`)          -> kháng lệch mức sóng chung (±3 dB) khi xoay người.
 
 Gia cố độ bền thực tế:
-  • Missing-Floor (`-92.0 dBm`) sau `>= 2` khung mất gói liên tiếp (không bị kẹt giá trị cũ khi vào WC).
-  • `Soft-Voting Ensemble (RandomForest + ExtraTrees + Calibrated SVM RBF)` kết hợp ranh giới phi tuyến
-    của rừng cây với ranh giới cong mượt của SVM.
+  • Missing-Floor (`-92.0 dBm`) sau `>= 2` khung mất gói liên tiếp (tránh giữ giá trị cũ khi vào WC).
+  • `RandomForestClassifier` (150 cây, `max_depth=10`, `min_samples_leaf=3`) — Bagging Ensemble gọn nhẹ, nhanh (~4 ms/khung).
   • Ma trận chuyển trạng thái `6×6` đối xứng (`stay_prob = 0.72`, cấm nhảy xuyên tường sang Z5)
     + Hysteresis vững (`confirm = 2`, `margin = 0.12`).
 """
@@ -26,11 +21,7 @@ import time
 
 import numpy as np
 import pandas as pd
-from sklearn.calibration import CalibratedClassifierCV
-from sklearn.ensemble import ExtraTreesClassifier, RandomForestClassifier, VotingClassifier
-from sklearn.pipeline import make_pipeline
-from sklearn.preprocessing import StandardScaler
-from sklearn.svm import SVC
+from sklearn.ensemble import RandomForestClassifier
 
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import config
@@ -46,11 +37,11 @@ DEFAULT_WALK_6Z_CSV = os.path.join(os.path.dirname(DEFAULT_6Z_CSV), "walk_6zones
 
 class WindowFeatureExtractor:
     """
-    Trích xuất 14 đặc trưng `EnvDiff-14` thời gian thực cho [A1, A2, A3] (NaN-safe + Missing-Floor).
+    Trích xuất 6 đặc trưng `EnvP75-6` thời gian thực cho [A1, A2, A3] (NaN-safe + Missing-Floor).
     Khi `use_chip_max=True`, dùng trực tiếp `rssi_max` từ chip Tag 400ms làm tín hiệu chính.
     """
 
-    NUM_FEATURES = 14
+    NUM_FEATURES = 6
 
     def __init__(
         self,
@@ -72,7 +63,6 @@ class WindowFeatureExtractor:
     def reset(self):
         self._bufs = [deque(maxlen=self.window) for _ in range(self.num_anchors)]
         self._miss_cnt = [0] * self.num_anchors
-        self._last_med = self.init_rssi.copy()
         self._last_p75 = self.init_rssi.copy()
 
     def update(self, raw_vec, max_vec=None):
@@ -93,27 +83,17 @@ class WindowFeatureExtractor:
 
             if len(self._bufs[k]) > 0:
                 arr = np.asarray(self._bufs[k], dtype=float)
-                self._last_med[k] = float(np.median(arr))
                 self._last_p75[k] = float(np.percentile(arr, 75))
 
-        e = self._last_med
         ep = self._last_p75
-        ep_sorted = np.sort(ep)
-        room_mean = float(np.mean(e))
-        dom_margin = float(ep_sorted[-1] - ep_sorted[-2]) if len(ep_sorted) >= 2 else 0.0
-
         feat = np.array(
             [
-                e[0], e[1], e[2],
                 ep[0], ep[1], ep[2],
-                e[0] - e[1], e[0] - e[2], e[1] - e[2],
                 ep[0] - ep[1], ep[0] - ep[2], ep[1] - ep[2],
-                room_mean,
-                dom_margin,
             ],
             dtype=float,
         )
-        return feat, e.copy()
+        return feat, ep.copy()
 
 
 def extract_sequence_features(
@@ -141,7 +121,7 @@ def extract_sequence_features(
 
 
 class Zone6MLLocalizer:
-    """Bộ phân loại 6 Zone bằng Ensemble (RF+ET+SVM) + `EnvDiff-14` + Ma trận chuyển 6×6."""
+    """Bộ phân loại 6 Zone bằng RandomForest (150 cây) + `EnvP75-6` (6 đặc trưng) + Ma trận chuyển 6×6."""
 
     def __init__(
         self,
@@ -202,7 +182,7 @@ class Zone6MLLocalizer:
     def display_name(self):
         extra = "+Walk" if self.fit_info.get("used_walk_data") else ""
         src = "ChipMax" if self.use_chip_max else "RSSI"
-        return f"6-Zone ML: Ensemble{extra} (14F-{src}-W{self.window}, Fixed Center)"
+        return f"6-Zone ML: RF-150{extra} (6F-{src}-W{self.window}, Fixed Center)"
 
     def reset(self):
         self.extractor.reset()
@@ -299,9 +279,8 @@ class Zone6MLLocalizer:
             np.any(np.isfinite(raw_vec))
             or (max_vec is not None and np.any(np.isfinite(max_vec)))
         )
-        feat, med_vec = self.extractor.update(raw_vec, max_vec=max_vec)
+        feat, p75_vec = self.extractor.update(raw_vec, max_vec=max_vec)
 
-        # Nếu cả 3 Anchor đều NULL nhưng bộ trích xuất đã kích hoạt Missing-Floor thì vẫn suy luận
         any_floor = any(c >= self.extractor.missing_after for c in self.extractor._miss_cnt)
         if has_any or any_floor:
             probs = self.classifier.predict_proba(feat.reshape(1, -1))[0]
@@ -350,7 +329,7 @@ class Zone6MLLocalizer:
             "zone_prob": round(zone_prob, 4),
             "belief": self.belief.copy(),
             "filtered_rssi": {
-                aid: (round(float(med_vec[k]), 2) if np.isfinite(med_vec[k]) else None)
+                aid: (round(float(p75_vec[k]), 2) if np.isfinite(p75_vec[k]) else None)
                 for k, aid in enumerate(self.anchor_ids)
             },
             "latency_ms": round((time.perf_counter() - t0) * 1000.0, 4),
@@ -377,7 +356,7 @@ class Zone6MLLocalizer:
         **kwargs,
     ):
         """
-        Huấn luyện Soft-Voting Ensemble (RF + ET + Calibrated SVM) trên bộ 14 đặc trưng `EnvDiff-14`
+        Huấn luyện nhanh RandomForest (150 cây, ~0.12 s) trên bộ 6 đặc trưng `EnvP75-6`
         từ `data/rf_6zones.csv` (tự động gộp `data/walk_6zones.csv` nếu có).
         """
         df = pd.read_csv(csv_path)
@@ -441,7 +420,6 @@ class Zone6MLLocalizer:
                         max_seq=w_max,
                         use_chip_max=use_chip_max,
                     )
-                    # Tăng gấp đôi trọng số mẫu đi bộ thật bằng cách lặp 2 lần (an toàn với Pipeline SVM)
                     for _ in range(2):
                         X_parts.append(X_w[valid_w])
                         y_parts.append(w_y[valid_w])
@@ -451,32 +429,12 @@ class Zone6MLLocalizer:
         X_train = np.vstack(X_parts)
         y_train = np.concatenate(y_parts)
 
-        rf = RandomForestClassifier(
+        clf = RandomForestClassifier(
             n_estimators=int(n_estimators),
             max_depth=10,
             min_samples_leaf=3,
             random_state=int(random_state),
             n_jobs=1,
-        )
-        et = ExtraTreesClassifier(
-            n_estimators=int(n_estimators),
-            max_depth=10,
-            min_samples_leaf=3,
-            random_state=int(random_state),
-            n_jobs=1,
-        )
-        svm = make_pipeline(
-            StandardScaler(),
-            CalibratedClassifierCV(
-                SVC(C=2.0, gamma="scale", random_state=int(random_state)),
-                cv=3,
-                ensemble=False,
-            ),
-        )
-        clf = VotingClassifier(
-            estimators=[("rf", rf), ("et", et), ("svm", svm)],
-            voting="soft",
-            weights=[2, 1, 2],
         )
         clf.fit(X_train, y_train)
 
@@ -486,6 +444,7 @@ class Zone6MLLocalizer:
             "used_walk_data": used_walk,
             "used_chip_max": use_chip_max,
             "n_features": WindowFeatureExtractor.NUM_FEATURES,
+            "n_estimators": int(n_estimators),
             "window": int(win),
             "dt_nominal": float(kwargs["dt_nominal"]),
         }

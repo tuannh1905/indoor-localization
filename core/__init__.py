@@ -1,5 +1,5 @@
 """
-Core package — Hệ thống định vị BLE RSSI 6 Zone (ML Ensemble EnvDiff-14 / Fingerprint + 6×6 HMM).
+Core package — Hệ thống định vị BLE RSSI 6 Zone (RandomForest 150 cây EnvP75-6 / Fingerprint + 6×6 HMM).
 """
 
 from core.zone6_hmm import (
