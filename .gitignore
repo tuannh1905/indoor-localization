@@ -10,3 +10,7 @@ firmware/tag_esp32s3/build/
 firmware/tag_esp32s3/secrets.h
 ~$*.docx
 paper_outputs/
+outputs/
+paper_figures/
+paper_ieee_ble_ips.tex
+colab_*.ipynb
