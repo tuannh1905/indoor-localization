@@ -1,0 +1,411 @@
+\documentclass[conference,letterpaper]{IEEEtran}
+\IEEEoverridecommandlockouts
+
+% ==============================================================================
+% PACKAGES (100% tương thích Overleaf pdfLaTeX & TeXLive chuẩn)
+% ==============================================================================
+\usepackage[T5]{fontenc}
+\usepackage[vietnamese]{babel}
+\usepackage{cite}
+\usepackage{amsmath,amssymb,amsfonts}
+\usepackage{graphicx}
+\usepackage{textcomp}
+\usepackage{xcolor}
+\usepackage{colortbl}
+\usepackage{booktabs}
+\usepackage{multirow}
+\usepackage{array}
+\usepackage{microtype}
+\usepackage[hidelinks]{hyperref}
+
+% Chuẩn hóa nhãn Bảng / Hình theo phong cách IEEE tiếng Việt
+\renewcommand{\tablename}{BẢNG}
+\renewcommand{\figurename}{Hình}
+\renewcommand{\abstractname}{Tóm tắt}
+\renewcommand{\IEEEkeywordsname}{Từ khóa}
+\renewcommand{\refname}{Tài liệu tham khảo}
+
+\definecolor{paretobg}{RGB}{235,244,255}
+\definecolor{bestrow}{RGB}{232,248,238}
+
+\begin{document}
+
+% ==============================================================================
+% TIÊU ĐỀ & NHÓM TÁC GIẢ (Đại học Bách khoa Hà Nội)
+% ==============================================================================
+\title{Hệ thống Định vị Trong nhà Theo Vùng Sử dụng BLE RSSI với Đặc trưng Đường bao Đỉnh và Mô hình Lai Random Forest--HMM}
+
+\author{
+\IEEEauthorblockN{Vũ Tuấn Anh, Phùng Khánh Toàn, Bùi Kim Chúc và Lê Xuân Trường}
+\IEEEauthorblockA{\textit{Đại học Bách khoa Hà Nội (Hanoi University of Science and Technology)} \\
+Hà Nội, Việt Nam \\
+Email: \{anh.vt, toan.pk, chuc.bk, truong.lx\}@sis.hust.edu.vn}
+}
+
+\maketitle
+
+% ==============================================================================
+% TÓM TẮT & TỪ KHÓA (Không dùng công thức toán theo quy định IEEE)
+% ==============================================================================
+\begin{abstract}
+Trong bối cảnh Internet vạn vật (IoT) và các hệ thống thông minh phát triển mạnh mẽ, nhu cầu định vị trong nhà (Indoor Positioning System -- IPS) tại những khu vực tín hiệu GPS bị suy hao hoàn toàn ngày càng trở nên cấp thiết trong bán lẻ thông minh, y tế và quản lý kho vận. Công nghệ Bluetooth Low Energy (BLE) dựa trên chỉ số cường độ tín hiệu thu (RSSI) nổi bật nhờ chi phí thấp, tiết kiệm năng lượng và khả năng mở rộng cao. Tuy nhiên, khi triển khai thực tế trong không gian hẹp có tường gạch và nội thất dày đặc, BLE RSSI chịu tác động nặng nề của suy hao đa đường, lệch độ lợi giữa ba kênh quảng bá, hiệu ứng che chắn bởi cơ thể người và xung đột ăng-ten Wi-Fi/BLE, khiến các mô hình suy hao vật lý gặp sai số rất lớn. Báo cáo này trình bày thiết kế, triển khai và đánh giá toàn trình một hệ thống định vị theo vùng (6-Zone chốt tâm) trên mặt bằng thực tế 17,45 mét vuông sử dụng ba Anchor ESP32 và một Tag ESP32-S3. Ở tầng phần cứng, hệ thống được cấu hình đồng bộ ở mức công suất +3 dBm, chu kỳ quảng bá lệch pha nguyên tố cùng nhau, ưu tiên BLE, truyền MQTT một chiều và thống kê trên chip 400 ms, đạt tỷ lệ mất gói dưới 0,8\% và độ lệch chuẩn tĩnh chỉ 0,4--1,4 dB. Ở tầng thuật toán, nhóm trích xuất bộ 6 đặc trưng từ giá trị cực đại trên cửa sổ trượt và hiệu cặp giữa các Anchor, làm đầu vào cho mô hình Random Forest 150 cây kết hợp Bộ lọc Markov ẩn lai (Hybrid RF--HMM). Đánh giá bằng kiểm định chéo theo khối thời gian liên tục 5-Fold chống rò rỉ dữ liệu cho thấy hệ thống đạt độ chính xác 81,44\%, Macro-F1 81,44\%, vượt trội so với mô hình HMM Gaussian truyền thống, không xảy ra lỗi nhảy xuyên tường trực tiếp vào phòng tắm và chỉ tiêu tốn 13,52 ms thời gian xử lý trên máy tính.
+\end{abstract}
+
+\begin{IEEEkeywords}
+Định vị trong nhà, Bluetooth Low Energy, RSSI, Random Forest, Mô hình Markov ẩn lai, ESP32.
+\end{IEEEkeywords}
+
+% ==============================================================================
+% PHẦN I: GIỚI THIỆU (INTRODUCTION)
+% ==============================================================================
+\section{Giới thiệu}
+
+Trong kỷ nguyên Internet vạn vật (IoT) và các không gian thông minh, khả năng xác định và theo dõi vị trí thời gian thực của con người, thiết bị và tài sản bên trong các công trình kiến trúc đóng vai trò hạ tầng cốt lõi. Mặc dù hệ thống định vị toàn cầu (GPS) hoạt động rất hiệu quả ở ngoài trời, tín hiệu vệ tinh bị suy hao nghiêm trọng khi xuyên qua mái bê tông và tường gạch, khiến GPS hầu như không thể sử dụng trong nhà \cite{liu2007survey}. Do đó, các Hệ thống Định vị Trong nhà (Indoor Positioning Systems -- IPS) đã mở ra nhiều bài toán ứng dụng giàu tiềm năng trên các lĩnh vực đặc thù:
+\begin{itemize}
+    \item \textbf{Bán lẻ thông minh (Smart Retail):} Phân tích mật độ và luồng di chuyển của khách hàng trong trung tâm thương mại, hỗ trợ dẫn đường tới gian hàng mục tiêu và cá nhân hóa trải nghiệm mua sắm theo ngữ cảnh vị trí.
+    \item \textbf{Y tế (Healthcare):} Giám sát vị trí bệnh nhân (đặc biệt là người cao tuổi, bệnh nhân cần chăm sóc đặc biệt), định vị nhanh trang thiết bị y tế di động và tối ưu hóa điều phối nhân sự trong bệnh viện.
+    \item \textbf{Quản lý kho vận (Warehouse \& Logistics):} Tự động hóa theo dõi hàng hóa, pallet, xe nâng và hỗ trợ kiểm kê theo từng khu vực lưu trữ.
+\end{itemize}
+
+Hiện nay, nhiều công nghệ cảm biến và truyền thông đã được nghiên cứu cho bài toán IPS \cite{zafari2019survey}. Công nghệ \textbf{Ultra-Wideband (UWB)} đo thời gian truyền tín hiệu (Time of Flight -- ToF) đạt độ chính xác tới mức vài chục centimet, nhưng đòi hỏi phần cứng chuyên dụng đắt tiền, đồng bộ thời gian chặt chẽ và tiêu thụ năng lượng cao. Các phương pháp \textbf{Thị giác máy tính (Computer Vision / Visual SLAM)} khai thác camera để nhận diện đặc trưng không gian, song nhạy cảm với điều kiện ánh sáng, tốn chi phí tính toán và gặp rào cản về quyền riêng tư. Trong khi đó, \textbf{định vị dựa trên RFID} phù hợp cho kiểm soát cổng ra vào nhưng tầm đọc ngắn và chi phí triển khai đầu đọc diện rộng rất lớn.
+
+Trước các hạn chế về chi phí, khả năng mở rộng và hiệu quả năng lượng nêu trên, \textbf{Bluetooth Low Energy (BLE)} trở thành công nghệ có tính thực tiễn cao cho các hệ thống định vị trong nhà nhờ mức tiêu thụ năng lượng cực thấp, giá thành vi điều khiển rẻ và khả năng tương thích sẵn có trên hầu hết thiết bị di động \cite{faragher2015ble}. Tuy nhiên, khai thác chỉ số cường độ tín hiệu thu (Received Signal Strength Indicator -- RSSI) của BLE tại băng tần $2{,}4~\text{GHz}$ ($\lambda \approx 12{,}5~\text{cm}$) trong môi trường căn hộ chật hẹp ($<20~\text{m}^2$) lại đối mặt với bốn thách thức vật lý nghiêm trọng: (i) hiện tượng \emph{suy hao đa đường (multipath fading)} gây tụt cường độ đột ngột $12\text{--}25~\text{dB}$; (ii) chênh lệch độ lợi $5\text{--}15~\text{dB}$ giữa ba kênh quảng bá BLE (kênh 37, 38 và 39); (iii) \emph{che chắn bởi cơ thể người (body shadowing)} tạo suy hao $8\text{--}12~\text{dB}$ khi xoay hướng; và (iv) xung đột ăng-ten khi vi điều khiển đơn ăng-ten vừa quét BLE vừa truyền dữ liệu qua Wi-Fi.
+
+Các hướng tiếp cận cổ điển dùng mô hình suy hao đường truyền vật lý Log-Distance Path Loss (LDPL) để đổi RSSI sang khoảng cách rồi tam giác hóa gặp sai số khuếch đại rất lớn khi có tường gạch ngăn cách và nhiễu đa đường \cite{rappaport2002wireless}. Ngược lại, bài toán định vị theo vùng ngữ nghĩa (\emph{Zone-level Localization}) với tọa độ chốt về tâm vùng mang lại độ ổn định cao hơn nhiều vì khớp đúng với độ phân giải vật lý thực tế ($1{,}5\text{--}2{,}0~\text{m}$) của BLE RSSI, đồng thời vẫn đáp ứng đầy đủ nhu cầu giám sát thực tế tại căn hộ, bệnh viện hay kho hàng.
+
+Từ động lực đó, báo cáo xây dựng một hệ thống định vị BLE RSSI hoàn chỉnh từ phần cứng ESP32 tới thuật toán Học máy, với ba đóng góp chính:
+\begin{enumerate}
+    \item Thiết kế và cấu hình đồng bộ tầng RF/Firmware cho hệ thống 3 Anchor ESP32 + 1 Tag ESP32-S3, đạt tỷ lệ mất gói dưới $0{,}8\%$ và độ lệch chuẩn tĩnh chỉ $0{,}4\text{--}1{,}4~\text{dB}$ ngay trên vi điều khiển.
+    \item Xây dựng bộ 6 đặc trưng đơn giản gồm 3 giá trị lớn nhất trên cửa sổ trượt và 3 hiệu cặp RSSI giữa các Anchor, giúp lọc nhiễu suy hao đa đường và giảm ảnh hưởng khi mức sóng bị lệch chung theo tư thế cầm thiết bị.
+    \item Xây dựng mô hình lai \textbf{Hybrid RF--HMM} có hệ số làm dịu $\gamma$, so sánh trực tiếp với mô hình HMM Gaussian truyền thống, phân tích ma trận nhầm lẫn, thực hiện nghiên cứu cắt bỏ (cả đặc trưng, bộ lọc lẫn kích thước cửa sổ $W$) và đo độ trễ từng thành phần trên dữ liệu thực nghiệm.
+\end{enumerate}
+
+Phần còn lại của báo cáo được tổ chức như sau: Phần~\ref{sec:theory} trình bày cơ sở lý thuyết về BLE/RSSI, Random Forest và Hybrid ML--HMM; Phần~\ref{sec:method} mô tả chi tiết dữ liệu, thiết kế đặc trưng và luồng xử lý hệ thống; Phần~\ref{sec:results} báo cáo kết quả thực nghiệm, ma trận nhầm lẫn, ablation, độ trễ và thảo luận hướng phát triển.
+
+% ==============================================================================
+% PHẦN II: CƠ SỞ LÝ THUYẾT (THEORETICAL BACKGROUND)
+% ==============================================================================
+\section{Cơ sở lý thuyết}
+\label{sec:theory}
+
+\subsection{Bluetooth Low Energy (BLE) và Chỉ số RSSI}
+Bluetooth Low Energy (BLE) là chuẩn truyền thông không dây tầm ngắn hoạt động tại băng tần ISM $2{,}4~\text{GHz}$, được thiết kế chuyên biệt nhằm tối thiểu hóa công suất tiêu thụ cho các thiết bị IoT. Trong bài toán định vị không cần kết nối (connectionless), BLE cung cấp cơ chế quảng bá gồm hai vai trò cốt lõi:
+\begin{itemize}
+    \item \textbf{Advertising (Quảng bá):} Thiết bị phát (\emph{Advertiser} / Anchor) phát định kỳ các khung quảng bá chứa mã định danh (định dạng Apple iBeacon gồm UUID, Major, Minor) luân phiên trên ba kênh quảng bá chuyên biệt là kênh 37 ($2402~\text{MHz}$), kênh 38 ($2426~\text{MHz}$) và kênh 39 ($2480~\text{MHz}$) nhằm né nhiễu từ các kênh Wi-Fi phổ biến.
+    \item \textbf{Scanning (Quét):} Thiết bị thu (\emph{Scanner} / Tag) lắng nghe liên tục trên các kênh quảng bá để phát hiện gói tin từ các Advertiser lân cận và đọc cường độ tín hiệu tương ứng.
+\end{itemize}
+
+Chỉ số \textbf{RSSI} (\emph{Received Signal Strength Indicator}, đơn vị $\text{dBm}$) biểu thị công suất tín hiệu vô tuyến mà mạch thu đo được. Trong môi trường lý tưởng, mối quan hệ giữa RSSI và khoảng cách $d$ giữa máy phát và máy thu được mô tả gần đúng bằng mô hình suy hao đường truyền \textbf{Log-Distance Path Loss (LDPL)} \cite{rappaport2002wireless}:
+\begin{equation}
+\text{RSSI}(d) = A - 10\,n\log_{10}\!\left(\frac{d}{d_0}\right) + X_{\sigma},
+\label{eq:ldpl}
+\end{equation}
+trong đó $A$ ($\text{dBm}$) là cường độ tín hiệu tham chiếu tại khoảng cách $d_0 = 1~\text{m}$, $n$ là hệ số suy hao môi trường (thường $n \approx 1{,}8\text{--}3{,}5$ trong nhà), và $X_{\sigma}$ biểu diễn nhiễu ngẫu nhiên do môi trường.
+
+Tuy nhiên, khi triển khai thực tế để tính ngược khoảng cách từ (\ref{eq:ldpl}), mô hình vật lý gặp sai số rất lớn: chỉ cần người dùng xoay lưng che Tag gây sụt $6~\text{dB}$ (với $n=2$), khoảng cách ước lượng đã bị sai lệch gấp đôi; đồng thời tường gạch và nội thất phá vỡ giả thiết truyền sóng đồng nhất. Vì vậy, hướng tiếp cận \emph{dấu vân tay tín hiệu (RF Fingerprinting)} kết hợp Học máy \cite{bahl2000radar,faragher2015ble} được lựa chọn để học trực tiếp quy luật phi tuyến từ tín hiệu đa Anchor sang từng Zone.
+
+\subsection{Thuật toán Học máy Random Forest (RF)}
+\textbf{Random Forest} là thuật toán học máy có giám sát thuộc nhóm học kết hợp (\emph{Ensemble Learning}), phát triển từ cây quyết định (\emph{Decision Tree}) \cite{breiman2001random}. Thay vì dựa vào một cây đơn lẻ dễ bị quá khớp (\emph{overfitting}) trước nhiễu RSSI, Random Forest xây dựng song song $T$ cây quyết định độc lập thông qua hai cơ chế ngẫu nhiên hóa:
+\begin{enumerate}
+    \item \textbf{Bootstrap Aggregating (Bagging):} Mỗi cây được huấn luyện trên một tập mẫu lấy ngẫu nhiên có hoàn lại từ tập dữ liệu gốc, giúp giảm mạnh phương sai dự đoán khi tín hiệu BLE dao động.
+    \item \textbf{Chọn ngẫu nhiên tập con đặc trưng (Feature Subsampling):} Tại mỗi nút phân nhánh, cây chỉ xét ngẫu nhiên một tập con đặc trưng để các cây học được các góc nhìn khác nhau và giảm tương quan lẫn nhau.
+\end{enumerate}
+
+Bên cạnh khả năng phân loại theo bỏ phiếu đa số (\emph{Majority Voting}), Random Forest còn xuất ra \textbf{phân bố xác suất} $P_{\text{RF}}(z \mid \mathbf{x}_t)$ cho từng Zone $z \in \{0,\dots,5\}$ bằng cách lấy trung bình tỷ lệ dự đoán của toàn bộ $T$ cây. Ưu điểm nổi bật của Random Forest với dữ liệu BLE là không cần chuẩn hóa thang đo, tách tốt các cụm tín hiệu phức tạp do tường chắn và cho tốc độ suy luận thời gian thực rất nhanh.
+
+\subsection{Hidden Markov Model (HMM) và Kiến trúc Hybrid ML--HMM}
+\textbf{Mô hình Markov ẩn (Hidden Markov Model -- HMM)} là mô hình xác suất dùng để suy luận chuỗi trạng thái thực tế không quan sát được trực tiếp (vị trí Zone $z_t$ của người dùng) dựa trên chuỗi dữ liệu đo được (vector tín hiệu $\mathbf{x}_t$) \cite{rabiner1989tutorial}. Một HMM rời rạc gồm ba thành phần: ma trận xác suất chuyển trạng thái $A$ (với $A_{ij} = P(z_t = j \mid z_{t-1} = i)$), mô hình xác suất quan sát $B$ ($P(\mathbf{x}_t \mid z_t)$), và phân bố trạng thái ban đầu $\pi$. Tại mỗi bước thời gian $t$, hệ thống cập nhật xác suất đứng ở từng Zone qua hai bước lặp:
+\begin{itemize}
+    \item \textbf{Dự báo (Prediction):} Dựa vào vị trí ở bước trước và ma trận $A$ để dự đoán người dùng có thể di chuyển tới những Zone nào tiếp theo, đồng thời chặn các bước nhảy vô lý (như đi xuyên tường gạch).
+    \item \textbf{Cập nhật (Update):} Kết hợp dự đoán trên với tín hiệu đo được tại thời điểm $t$ để tính ra xác suất vị trí mới.
+\end{itemize}
+
+Trong thực tế, HMM truyền thống yêu cầu giả định tín hiệu RSSI tuân theo một phân bố chuẩn (như Gaussian), điều này không chính xác vì sóng BLE trong nhà bị nhiễu đa đường và biến thiên phức tạp khi xoay người. Do đó, hệ thống sử dụng kiến trúc \textbf{Hybrid ML--HMM} \cite{bourlard1994hybrid}: thay vì tự ước lượng phân bố tín hiệu, mô hình lấy trực tiếp xác suất đầu ra $P_{\text{RF}}(z \mid \mathbf{x}_t)$ từ Random Forest để làm thông tin cập nhật ở bước Update. Ngoài ra, vì dữ liệu được trích xuất trên cửa sổ trượt chồng lấp khiến các khung liên tiếp tương tự nhau, hệ thống bổ sung thêm hệ số mũ làm dịu $\gamma \in (0, 1]$ (tính $P_{\text{RF}}(z \mid \mathbf{x}_t)^\gamma$) nhằm tránh việc HMM bị quá nhạy với nhiễu nhất thời, giữ cân bằng giữa độ ổn định khi đứng yên và tốc độ phản hồi khi di chuyển.
+
+% ==============================================================================
+% PHẦN III: PHƯƠNG PHÁP ĐỀ XUẤT (METHODOLOGY)
+% ==============================================================================
+\section{Phương pháp đề xuất}
+\label{sec:method}
+
+\subsection{Dữ liệu, Kiến trúc Triển khai và Trực quan hóa}
+\label{subsec:data}
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=\textwidth]{fig1_floorplan_and_data.png}
+\caption{Không gian triển khai và trực quan hóa dữ liệu thực nghiệm: (a) Mặt bằng căn hộ $5{,}32~\text{m}\times 3{,}28~\text{m}$ chia 6 Zone chốt tâm ($Z_0$--$Z_5$), vị trí 3 Anchor ($A_1, A_2, A_3$), vật cản nội thất, tường gạch WC và đồ thị liên thông vật lý của ma trận HMM; (b) Phân bố cường độ đỉnh trên chip \texttt{rssi\_max} của 3 Anchor trên 6 Zone ($N = 900$ khung thật).}
+\label{fig:floorplan_data}
+\end{figure*}
+
+Hệ thống được triển khai thực tế trên mặt bằng căn hộ kích thước $5{,}32~\text{m} \times 3{,}28~\text{m}$ ($17{,}45~\text{m}^2$) gồm phòng sinh hoạt chính, hành lang bếp, phòng tắm/WC có tường gạch bao quanh cùng các vật cản thực tế như tủ đồ, tủ lạnh và tủ bếp (Hình~\ref{fig:floorplan_data}(a)). Toàn bộ diện tích đi lại được phân hoạch thành $M = 6$ vùng ngữ nghĩa chốt tâm: bốn góc phần tư phòng chính ($Z_0$--$Z_3$, kích thước xấp xỉ $1{,}62 \times 1{,}64~\text{m}$), hành lang bếp ($Z_4$, $2{,}09 \times 0{,}63~\text{m}$) và phòng tắm/WC ($Z_5$, $1{,}22 \times 1{,}91~\text{m}$).
+
+Hệ thống bao gồm ba thiết bị \textbf{Anchor ESP32 DevKit V1} cố định chỉ chuyên phát khung Apple iBeacon mà không bật Wi-Fi, đặt tại $A_1 = (5{,}32,\, 2{,}68)~\text{m}$ (cuối hành lang bếp), $A_2 = (0{,}00,\, 3{,}28)~\text{m}$ (góc dưới-trái) và $A_3 = (0{,}00,\, 0{,}00)~\text{m}$ (góc trên-trái). Thiết bị di động \textbf{Tag ESP32-S3} chủ động quét BLE, tổng hợp số liệu ngay trên chip và gửi gói JSON một chiều qua MQTT (\texttt{ips/tag/rssi}) về máy chủ trung tâm.
+
+Ở tầng firmware, hệ thống được cấu hình đồng bộ nhằm bảo đảm tín hiệu ổn định trong không gian hẹp:
+\begin{enumerate}
+    \item \textbf{Công suất phát $+3~\text{dBm}$:} Hạn chế bão hòa phản xạ đa đường trong phòng nhỏ nhưng vẫn bảo đảm phủ sóng xuyên tường gạch vào $Z_5$.
+    \item \textbf{Chu kỳ quảng bá lệch pha nguyên tố cùng nhau:} Cấu hình $A_1$: $25\text{--}33~\text{ms}$, $A_2$: $29\text{--}37~\text{ms}$, $A_3$: $31\text{--}41~\text{ms}$ để hạn chế xung đột và va chạm gói tin giữa các Anchor.
+    \item \textbf{Ưu tiên BLE và truyền MQTT một chiều:} Kích hoạt chế độ \texttt{ESP\_COEX\_PREFER\_BT}, không dùng gói phản hồi ACK, đặt chu kỳ quét liên tục $300~\text{s}$ và sử dụng bộ đệm JSON tĩnh $512~\text{byte}$ để ổn định bộ nhớ.
+    \item \textbf{Thống kê trên chip theo cửa sổ $400~\text{ms}$ ($2{,}5~\text{Hz}$):} Mỗi cửa sổ gom $3\text{--}8$ gói/Anchor phủ đủ cả ba kênh quảng bá 37/38/39, sau đó tính trực tiếp trên chip các giá trị \texttt{rssi} (trung vị), \texttt{rssi\_max} (đỉnh), \texttt{rssi\_iqr} ($P_{75}-P_{25}$) và số gói \texttt{counts}.
+\end{enumerate}
+
+Với cấu hình này, dữ liệu thu được đạt tỷ lệ mất gói rất thấp ($0{,}11\%\text{--}0{,}78\%$) và độ lệch chuẩn tĩnh của \texttt{rssi\_max} chỉ trong khoảng $0{,}4\text{--}1{,}4~\text{dB}$. Bộ dữ liệu chuẩn \texttt{rf\_6zones.csv} gồm \textbf{900 khung đồng bộ} ($150$ khung $\approx 60~\text{s}$ cho mỗi Zone) được thu thập theo kịch bản thực tế: người dùng di chuyển chậm và xoay đều $360^\circ$ trong lõi từng Zone (giữ khoảng cách $\sim 30~\text{cm}$ so với ranh giới giữa các vùng để hạn chế nhiễu nhãn biên).
+
+Trực quan hóa dữ liệu trên Hình~\ref{fig:floorplan_data}(b) cho thấy hai đặc điểm quan trọng chi phối thiết kế thuật toán: (i) \textbf{dấu vân tay phân tách mạnh ở vùng hành lang và WC}---$Z_4$ nổi bật với $A_1$ rất mạnh (trung vị $-42~\text{dBm}$), còn $Z_5$ suy hao sâu ở cả $A_2$ và $A_3$ ($-73$ đến $-75~\text{dBm}$) do hai lớp tường gạch; và (ii) \textbf{sự chồng lấp tại phòng chính mở ($Z_1, Z_2$)}---về hình học, $Z_1$ và $Z_2$ gần như cách đều $A_3$ ($2{,}56~\text{m}$ so với $2{,}59~\text{m}$) và tủ đồ che một phần hướng $Z_1 \to A_1$, khiến biên độ thô của $Z_1$ và $Z_2$ giao thoa đáng kể.
+
+\subsection{Tiền xử lý và Thiết kế 6 Đặc trưng}
+\label{subsec:preprocessing}
+
+\begin{figure}[!t]
+\centering
+\includegraphics[width=\columnwidth]{fig2_envmax_preprocessing.png}
+\caption{Hiệu quả lọc suy hao đa đường trên chuỗi thời gian thực tế tại $Z_1$: đường RSSI cực đại trên cửa sổ trượt ($W=5$) giữ tín hiệu ổn định và bỏ qua các điểm tụt sâu đột ngột trên tín hiệu gốc.}
+\label{fig:envmax_prep}
+\end{figure}
+
+Nếu chỉ đưa trực tiếp 3 giá trị RSSI thô của từng khung vào mô hình, kết quả dễ bị nhiễu bởi hai nguyên nhân: sóng BLE thường xuyên tụt sâu đột ngột do đa đường hoặc che cơ thể, và khi đổi tư thế cầm Tag thì cường độ thu ở cả 3 Anchor có thể cùng bị lệch đi một lượng chung $\Delta$.
+
+Để khắc phục, bước tiền xử lý sử dụng chuỗi giá trị đỉnh trên chip \texttt{rssi\_max} và thực hiện 3 thao tác đơn giản cho từng Anchor $k \in \{1, 2, 3\}$:
+\begin{enumerate}
+    \item \textbf{Gom cửa sổ trượt $W=5$ khung ($2{,}0~\text{s}$):} Lưu 5 giá trị \texttt{rssi\_max} gần nhất của mỗi Anchor.
+    \item \textbf{Xử lý mất gói:} Bỏ qua nếu mất đơn lẻ 1 khung; nếu một Anchor mất từ 2 khung liên tiếp trở lên ($\ge 0{,}8~\text{s}$) thì điền mức sàn $-92{,}0~\text{dBm}$ để tránh giữ lại giá trị cũ khi người dùng đi vào phòng tắm ($Z_5$).
+    \item \textbf{Tạo 6 đặc trưng đầu vào:} Lấy giá trị lớn nhất $m_k$ trong cửa sổ 5 khung của từng Anchor, sau đó ghép 3 giá trị cực đại với 3 hiệu cặp giữa các Anchor:
+\end{enumerate}
+\begin{equation}
+\mathbf{x}_t = [\, m_1,\; m_2,\; m_3,\; m_1 - m_2,\; m_1 - m_3,\; m_2 - m_3 \,]^\top.
+\label{eq:envmax6}
+\end{equation}
+
+Cách trích xuất này đơn giản nhưng hiệu quả rõ rệt: lấy giá trị cực đại giúp giữ đường tín hiệu ổn định sát tia truyền thẳng, tránh bị kéo tụt bởi các hố suy hao đột ngột (Hình~\ref{fig:envmax_prep}). Trong khi đó, 3 giá trị $[m_1, m_2, m_3]$ giữ lại thông tin độ mạnh tín hiệu và suy hao qua tường gạch (đặc biệt để nhận diện $Z_5$), còn 3 hiệu cặp $m_i - m_j$ giúp giảm ảnh hưởng khi mức sóng ở các Anchor bị dịch chung một lượng $\Delta$ do tư thế cầm Tag, đồng thời hỗ trợ cây quyết định phân tách các Zone tốt hơn.
+
+\subsection{Kiến trúc Mô hình và Luồng Xử lý (Model \& Workflow)}
+\label{subsec:model}
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=\textwidth]{fig3_system_workflow.png}
+\caption{Kiến trúc tổng thể và luồng xử lý thời gian thực 4 tầng của hệ thống định vị 6-Zone: từ phần cứng/firmware ESP32 ($400~\text{ms}$), tiền xử lý trích xuất 6 đặc trưng ($W=5$), phân loại Random Forest ($150$ cây) đến lọc thời gian Hybrid HMM ($6\times 6$) và chốt tâm Zone.}
+\label{fig:workflow}
+\end{figure*}
+
+Hình~\ref{fig:workflow} minh họa toàn bộ luồng xử lý thời gian thực của hệ thống. Từ vector $\mathbf{x}_t$ gồm 6 đặc trưng, mô hình \textbf{Random Forest} ($150$ cây quyết định, độ sâu tối đa \texttt{max\_depth} $= 10$, tối thiểu $3$ mẫu mỗi lá) dự đoán xác suất đứng ở từng Zone $P_{\text{RF}}(z \mid \mathbf{x}_t)$.
+
+Tiếp theo, tầng \textbf{Hybrid HMM ($6\times 6$)} áp đặt ràng buộc đi lại thực tế của mặt bằng. Dựa trên đồ thị kề trên Hình~\ref{fig:floorplan_data}(a) (trong đó $Z_5$ chỉ thông với $Z_4$ qua cửa WC, không nối trực tiếp với $Z_0$--$Z_3$), ma trận chuyển trạng thái đối xứng $A$ được thiết lập với xác suất đứng yên tại chỗ $p_{\text{stay}} = 0{,}72$ và một xác suất nền rất nhỏ $\epsilon = 0{,}01$ chia đều cho 6 vùng ($0{,}0017$ mỗi ô) để vừa phạt nặng các cú nhảy xuyên tường, vừa cho phép hệ thống tự phục hồi nếu từng bị nhiễu dài.
+
+Tại mỗi khung tín hiệu mới, phân bố xác suất vị trí $\mathbf{b}_t$ được cập nhật theo hai bước đơn giản:
+\begin{equation}
+\mathbf{b}_t^{-} = A^\top \mathbf{b}_{t-1},
+\label{eq:predict}
+\end{equation}
+\begin{equation}
+\mathbf{b}_t(z) = \frac{\mathbf{b}_t^{-}(z) \cdot P_{\text{RF}}(z \mid \mathbf{x}_t)^{\gamma}}{\sum_{j=0}^{5}\mathbf{b}_t^{-}(j) \cdot P_{\text{RF}}(j \mid \mathbf{x}_t)^{\gamma}},
+\label{eq:update}
+\end{equation}
+trong đó xác suất $P_{\text{RF}}$ được chặn dưới ở $10^{-4}$ để tránh triệt tiêu về $0$, còn nếu gói tin bị trễ nhiều chu kỳ $400~\text{ms}$ thì bước (\ref{eq:predict}) được lặp tương ứng $k$ lần (tối đa $8$). Hệ số mũ làm dịu $\gamma$ (được khảo sát ở Phần~\ref{sec:results}) giúp điều chỉnh sự cân bằng giữa độ mượt của HMM và độ nhạy của Random Forest.
+
+Ở bước hậu xử lý đầu ra, để tránh hiện tượng nhãn vị trí bị nhảy loạn qua lại giữa các Zone ở vùng ranh giới, hệ thống áp dụng thêm một quy tắc trễ đơn giản (\emph{hysteresis}): chỉ đổi sang Zone mới ngay khi độ chênh xác suất $\Delta b \ge 0{,}35$, hoặc xác nhận trong $2$ khung liên tiếp ($0{,}8~\text{s}$) khi $\Delta b \ge 0{,}12$; nếu không thì giữ nguyên Zone hiện tại. Vị trí hiển thị cuối cùng được chốt cố định tại tâm hình học của Zone tương ứng.
+
+% ==============================================================================
+% PHẦN IV: THỰC NGHIỆM, KẾT QUẢ VÀ THẢO LUẬN (EXPERIMENTS & RESULTS)
+% ==============================================================================
+\section{Thực nghiệm, Kết quả và Thảo luận}
+\label{sec:results}
+
+\subsection{Giao thức Kiểm thử Chống Rò rỉ Thời gian}
+Do bước tiền xử lý dùng cửa sổ trượt $W=5$ khung, việc chia ngẫu nhiên từng dòng dữ liệu sẽ gây rò rỉ thời gian (khung kiểm thử trùng tới $80\%$ dữ liệu với khung huấn luyện kề cận). Vì vậy, toàn bộ thực nghiệm sử dụng \textbf{5-Fold Contiguous Temporal Block Cross-Validation}: chuỗi $150$ khung của mỗi Zone được chia thành 5 khối thời gian liên tục độc lập (mỗi khối $30$ khung $= 12~\text{s}$), lần lượt lấy 1 khối làm tập kiểm thử và thiết lập lại bộ đệm cửa sổ ở ranh giới các khối. Các chỉ số đánh giá chính gồm \textbf{Accuracy}, \textbf{Macro-F1}, hiệu năng chi tiết theo từng Zone (ma trận nhầm lẫn) và \textbf{độ trễ xử lý} của từng thành phần.
+
+\subsection{Độ chính xác từng Zone và Ma trận nhầm lẫn}
+
+% ==============================================================================
+% BẢNG I: ĐỘ CHÍNH XÁC TỪNG ZONE & ĐỘ QUAN TRỌNG ĐẶC TRƯNG (1 CỘT)
+% ==============================================================================
+\begin{table}[!t]
+\centering
+\footnotesize
+\caption{Hiệu năng Phân loại theo Từng Zone (5-Fold Block CV, $\gamma = 0{,}65$) và Độ quan trọng của 6 Đặc trưng trên RF-150.}
+\label{tab:perzone}
+\renewcommand{\arraystretch}{1.14}
+\setlength{\tabcolsep}{3.6pt}
+\resizebox{\columnwidth}{!}{%
+\begin{tabular}{@{}lccc@{\hspace{9pt}}lc@{}}
+\toprule
+\textbf{Zone} & \textbf{Rec.} & \textbf{Prec.} & \textbf{F1} & \textbf{Đặc trưng} & \textbf{Trọng số} \\
+\cmidrule(r{6pt}){1-4}\cmidrule(l{3pt}){5-6}
+$Z_0$ (Tr-Trái) & 74,7\% & 83,0\% & 78,6\% & $m_3$ (\texttt{max\_A3}) & 25,60\% \\
+$Z_1$ (Tr-Phải) & 82,7\% & 79,5\% & 81,0\% & $m_1\!-\!m_3$ & 20,06\% \\
+$Z_2$ (D-Trái) & 72,0\% & 68,8\% & 70,4\% & $m_1\!-\!m_2$ & 18,62\% \\
+$Z_3$ (D-Phải) & 84,0\% & 82,4\% & 83,2\% & $m_2$ (\texttt{max\_A2}) & 15,83\% \\
+$Z_4$ (H.Lang) & 82,7\% & 86,7\% & 84,6\% & $m_1$ (\texttt{max\_A1}) & 12,26\% \\
+$Z_5$ (WC) & \textbf{92,7\%} & \textbf{89,1\%} & \textbf{90,8\%} & $m_2\!-\!m_3$ & 7,63\% \\
+\cmidrule(r{6pt}){1-4}\cmidrule(l{3pt}){5-6}
+\textbf{TB Macro} & \textbf{81,4\%} & \textbf{81,6\%} & \textbf{81,4\%} & \textbf{Nhóm hiệu cặp} & \textbf{46,31\%} \\
+\bottomrule
+\end{tabular}%
+}
+\end{table}
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=\textwidth]{fig4_cm_and_pareto.png}
+\caption{Kết quả đánh giá thực nghiệm trên 5-Fold Block CV ($N=900$ khung): (a) Ma trận nhầm lẫn $6\times 6$ của hệ thống triển khai ($\gamma=0{,}65$) thể hiện tỷ lệ nhận diện từng Zone và 0 lỗi nhảy xuyên tường trực tiếp giữa $Z_5$ với $Z_0$--$Z_2$; (b) So sánh Accuracy và Macro-F1 của Hybrid RF--HMM theo hệ số $\gamma \in [0{,}10,\, 1{,}50]$ với các mô hình Gaussian HMM truyền thống.}
+\label{fig:cm_pareto}
+\end{figure*}
+
+Bảng~\ref{tab:perzone} và Hình~\ref{fig:cm_pareto}(a) trình bày hiệu năng chi tiết trên từng Zone tại cấu hình triển khai $\gamma = 0{,}65$. Toàn bộ 6 Zone đều vượt ngưỡng $72\%$ Recall và đạt Accuracy tổng thể \textbf{81,44\%} (Macro-F1 \textbf{81,44\%}):
+\begin{itemize}
+    \item \textbf{Phòng tắm ($Z_5$) và Hành lang ($Z_4$) đạt độ tin cậy cao nhất:} $Z_5$ đạt $92{,}7\%$ Recall và $90{,}8\%$ F1; $Z_4$ đạt $84{,}6\%$ F1. Nhờ ma trận chuyển trạng thái chặn tường gạch, toàn bộ các ô nhầm lẫn trực tiếp $Z_5 \to Z_0\text{--}Z_3$ và $Z_0\text{--}Z_2 \to Z_5$ đều bằng \textbf{0} ($0{,}0\%$). Chỉ có $5/150$ khung ($3{,}3\%$) ở $Z_3$ trôi gián tiếp qua lối cửa $Z_3 \to Z_4 \to Z_5$.
+    \item \textbf{Nhầm lẫn cục bộ trong phòng chính mở ($Z_0, Z_1, Z_2$):} Vùng $Z_2$ có Recall thấp nhất ($72{,}0\%$), chủ yếu nhầm sang hai vùng kề $Z_1$ ($15{,}3\%$) và $Z_0$ ($12{,}7\%$). Nguyên nhân bắt nguồn từ hình học đặt 3 Anchor: hai Anchor $A_2, A_3$ nằm cùng trên tường trái khiến khoảng cách từ $Z_1$ và $Z_2$ tới $A_3$ gần như bằng nhau ($2{,}56~\text{m}$ so với $2{,}59~\text{m}$), trong khi tủ đồ chắn một phần hướng $Z_1 \to A_1$ làm tín hiệu hai vùng giao thoa khi xoay lưng.
+    \item \textbf{Phân bố độ quan trọng đặc trưng:} Cả 6 đặc trưng đầu vào đều đóng góp thực chất ($7{,}63\%\text{--}25{,}60\%$, không có đặc trưng thừa), trong đó ba đặc trưng hiệu cặp chiếm tới \textbf{46,31\%} tổng tầm quan trọng của rừng cây.
+\end{itemize}
+
+\subsection{So sánh với HMM Truyền thống và Lựa chọn Hệ số $\gamma$}
+
+% ==============================================================================
+% BẢNG II: SO SÁNH GAUSSIAN HMM TRUYỀN THỐNG & KHẢO SÁT GAMMA (1 CỘT GỌN ĐẸP)
+% ==============================================================================
+\begin{table}[!t]
+\centering
+\footnotesize
+\caption{So sánh Gaussian HMM Truyền thống với Hybrid RF--HMM theo Hệ số Làm dịu $\gamma$ (5-Fold Block CV, $N=900$ Khung).}
+\label{tab:gamma_tuning}
+\renewcommand{\arraystretch}{1.13}
+\setlength{\tabcolsep}{4.5pt}
+\resizebox{\columnwidth}{!}{%
+\begin{tabular}{@{}lcc@{}}
+\toprule
+\textbf{Cấu hình mô hình (cùng ma trận $A$ $6\times 6$)} & \textbf{Acc. (\%) $\uparrow$} & \textbf{Macro-F1 (\%) $\uparrow$} \\
+\midrule
+Gaussian HMM truyền thống (3 ĐT thô, $W=1$) & 69,44 & 68,98 \\
+Gaussian HMM truyền thống (6 ĐT, $W=5$) & 77,67 & 76,94 \\
+\midrule
+Hybrid RF--HMM ($\gamma = 0{,}10$) & \textbf{83,56} & \textbf{83,49} \\
+Hybrid RF--HMM ($\gamma = 0{,}20$) & \underline{81,89} & \underline{81,87} \\
+Hybrid RF--HMM ($\gamma = 0{,}30$) & 81,22 & 81,19 \\
+Hybrid RF--HMM ($\gamma = 0{,}40$) & 81,44 & 81,42 \\
+Hybrid RF--HMM ($\gamma = 0{,}50$) & 81,44 & 81,45 \\
+\rowcolor{paretobg}
+\textbf{Hybrid RF--HMM ($\gamma = 0{,}60$, Tối ưu cân bằng)} & \textbf{81,56}$^{\dagger}$ & \textbf{81,55}$^{\dagger}$ \\
+\rowcolor{paretobg}
+\textbf{Hybrid RF--HMM ($\gamma = 0{,}65$, Triển khai)} & 81,44 & 81,44 \\
+Hybrid RF--HMM ($\gamma = 0{,}75$) & 80,78 & 80,78 \\
+Hybrid RF--HMM ($\gamma = 0{,}85$) & 80,78 & 80,75 \\
+Hybrid RF--HMM ($\gamma = 1{,}00$, Không làm dịu) & 80,89 & 80,86 \\
+Hybrid RF--HMM ($\gamma = 1{,}25$) & 80,44 & 80,43 \\
+Hybrid RF--HMM ($\gamma = 1{,}50$) & 80,22 & 80,21 \\
+\bottomrule
+\end{tabular}%
+}
+\vspace{3pt}
+
+\parbox{\columnwidth}{\footnotesize \textit{Ghi chú:} \textbf{In đậm}: tốt nhất; \underline{gạch chân}: tốt thứ hai theo từng cột. $^{\dagger}$Đạt độ chính xác cao nhất trong vùng phản hồi nhanh khi di chuyển. Hai dòng tô nền ($\gamma \in [0{,}60,\, 0{,}65]$) là vùng cân bằng lựa chọn.}
+\end{table}
+
+Bảng~\ref{tab:gamma_tuning} và Hình~\ref{fig:cm_pareto}(b) so sánh trực tiếp \textbf{Hybrid RF--HMM} với \textbf{Gaussian HMM truyền thống} trên cùng ma trận chuyển trạng thái $6\times 6$:
+\begin{enumerate}
+    \item \textbf{Hybrid RF--HMM vượt trội HMM Gaussian truyền thống:} Khi dùng dữ liệu thô ($W=1$), Gaussian HMM chỉ đạt $69{,}44\%$ Accuracy ($68{,}98\%$ F1). Ngay cả khi được trang bị cùng bộ 6 đặc trưng ($W=5$), Gaussian HMM vẫn chỉ đạt $77{,}67\%$ Accuracy ($76{,}94\%$ F1), thấp hơn Hybrid RF--HMM khoảng $3{,}8\%\text{--}4{,}5\%$ vì phân bố RSSI thực tế bị méo lệch chứ không tuân theo phân bố chuẩn Gaussian.
+    \item \textbf{Khi $\gamma$ nhỏ ($\gamma \le 0{,}30$):} Bộ lọc phụ thuộc quá mạnh vào trạng thái cũ nên đạt Accuracy tĩnh cao nhất ($83{,}56\%$ ở $\gamma = 0{,}10$), nhưng nhược điểm là đổi Zone rất chậm khi người dùng di chuyển.
+    \item \textbf{Khi $\gamma$ lớn ($\gamma \ge 0{,}75$):} Bộ lọc tin quá nhiều vào từng khung riêng lẻ nên độ chính xác giảm rõ rệt từ $81{,}44\%$ xuống $80{,}78\%$ (tại $\gamma = 0{,}75$) rồi xuống $80{,}22\%$ (tại $\gamma = 1{,}50$).
+    \item \textbf{Khoảng cân bằng lựa chọn ($\gamma \in [0{,}60,\, 0{,}65]$):} Giữ được độ chính xác cao ($81{,}44\%\text{--}81{,}56\%$) trong khi vẫn phản hồi nhanh và ổn định khi chuyển giữa các Zone.
+\end{enumerate}
+
+\subsection{Nghiên cứu Cắt bỏ (Ablation Study)}
+
+% ==============================================================================
+% BẢNG III: ABLATION STUDY ĐẦY ĐỦ (TOÁN TỬ, ĐẶC TRƯNG/HMM VÀ CỬA SỔ W=1..7)
+% ==============================================================================
+\begin{table}[!t]
+\centering
+\footnotesize
+\caption{Nghiên cứu Cắt bỏ (Ablation Study) về Toán tử Lọc, Đặc trưng, Tầng HMM và Kích thước Cửa sổ Trượt $W$ (5-Fold Block CV, RF-150, $\gamma=0{,}65$).}
+\label{tab:ablation}
+\renewcommand{\arraystretch}{1.13}
+\setlength{\tabcolsep}{4.0pt}
+\resizebox{\columnwidth}{!}{%
+\begin{tabular}{@{}lccc@{}}
+\toprule
+\textbf{Cấu hình cắt bỏ} & \textbf{Số ĐT} & \textbf{Acc. (\%) $\uparrow$} & \textbf{F1 (\%) $\uparrow$} \\
+\midrule
+\multicolumn{4}{@{}l}{\textit{1. So sánh toán tử trên cửa sổ trượt ($W = 5$, 6 ĐT + HMM)}} \\
+Phân vị thấp $P_{25}$ & 6 & 70,22 & 70,37 \\
+Trung vị (Median $P_{50}$) & 6 & 73,44 & 73,34 \\
+Trung bình cộng (Mean) & 6 & 74,11 & 74,01 \\
+Phân vị trên $P_{75}$ & 6 & \underline{81,33} & 81,14 \\
+\midrule
+\multicolumn{4}{@{}l}{\textit{2. Cắt bỏ hiệu cặp đặc trưng và tầng lọc HMM ($W = 5$, Max)}} \\
+Chỉ 3 giá trị đỉnh (bỏ 3 hiệu cặp) + HMM & 3 & \underline{81,33} & \underline{81,32} \\
+6 đặc trưng (Max), bỏ tầng HMM & 6 & 77,11 & 77,14 \\
+\midrule
+\multicolumn{4}{@{}l}{\textit{3. Khảo sát kích thước cửa sổ trượt $W$ (6 ĐT Max + HMM)}} \\
+$W = 1$ ($0{,}4~\text{s}$) & 6 & 78,11 & 78,02 \\
+$W = 2$ ($0{,}8~\text{s}$) & 6 & 78,78 & 78,67 \\
+$W = 3$ ($1{,}2~\text{s}$) & 6 & 78,22 & 78,12 \\
+$W = 4$ ($1{,}6~\text{s}$) & 6 & 80,67 & 80,57 \\
+\rowcolor{bestrow}
+\textbf{$W = 5$ ($2{,}0~\text{s}$, Cấu hình đề xuất)} & \textbf{6} & \textbf{81,44} & \textbf{81,44} \\
+$W = 6$ ($2{,}4~\text{s}$) & 6 & 80,33 & 80,33 \\
+$W = 7$ ($2{,}8~\text{s}$) & 6 & 81,22 & 81,25 \\
+\bottomrule
+\end{tabular}%
+}
+\vspace{3pt}
+
+\parbox{\columnwidth}{\footnotesize \textit{Ghi chú:} \textbf{Số ĐT}: Số đặc trưng; \textbf{In đậm}: tốt nhất; \underline{gạch chân}: tốt thứ hai theo từng cột ($N = 900$ khung).}
+\end{table}
+
+Bảng~\ref{tab:ablation} kiểm chứng đóng góp của từng lựa chọn thiết kế:
+\begin{itemize}
+    \item \textbf{Toán tử cực đại \texttt{Max} vượt trội:} Chuyển từ $P_{25}$ ($70{,}22\%$), Trung vị ($73{,}44\%$) hoặc Trung bình ($74{,}11\%$) sang lấy cực đại \texttt{Max} ($81{,}44\%$) giúp tăng $+7{,}33\%\text{--}11{,}22\%$ Accuracy và Macro-F1; đồng thời nhỉnh hơn phân vị $P_{75}$ ($81{,}33\%$ Acc., $81{,}14\%$ F1) và đơn giản hơn khi tính toán.
+    \item \textbf{Vai trò của 3 hiệu cặp và tầng HMM:} Bổ sung 3 hiệu cặp nâng Accuracy và Macro-F1 từ $81{,}33\% / 81{,}32\%$ lên $81{,}44\%$, đồng thời giảm nhạy cảm với độ lệch sóng chung. Trong khi đó, bỏ tầng lọc HMM làm Accuracy rơi mạnh $-4{,}33\%$ (xuống $77{,}11\%$).
+    \item \textbf{Tối ưu kích thước cửa sổ trượt $W = 5$:} Khi cửa sổ quá ngắn ($W = 1\text{--}3$, tương ứng $0{,}4\text{--}1{,}2~\text{s}$), dữ liệu chưa đủ gom hết nhiễu đa đường nên Accuracy chỉ đạt $78{,}11\%\text{--}78{,}78\%$. Tăng lên $W = 4$ đạt $80{,}67\%$ và đạt đỉnh toàn cục tại $W = 5$ ($81{,}44\%$). Kéo dài hơn ($W = 6, 7$) vừa tăng độ trễ vừa làm giảm độ chính xác ($80{,}33\%\text{--}81{,}22\%$) do giữ lại giá trị đỉnh cũ quá lâu.
+\end{itemize}
+
+\subsection{Khảo sát Độ trễ Xử lý và Thảo luận}
+
+% ==============================================================================
+% BẢNG IV: PHÂN RÃ ĐỘ TRỄ XỬ LÝ TỪNG THÀNH PHẦN (1 CỘT)
+% ==============================================================================
+\begin{table}[!t]
+\centering
+\footnotesize
+\caption{Phân rã Độ trễ Xử lý theo Từng Thành phần Hệ thống ($N = 900$ Gói JSON Thực nghiệm).}
+\label{tab:latency}
+\renewcommand{\arraystretch}{1.14}
+\setlength{\tabcolsep}{7.5pt}
+\begin{tabular}{@{}lr@{}}
+\toprule
+\textbf{Thành phần đường ống xử lý} & \textbf{Trung bình} \\
+\midrule
+Giải mã JSON \& tách vector & $0{,}053~\text{ms}$ \\
+Trích xuất 6 đặc trưng ($W=5$) & $0{,}086~\text{ms}$ \\
+Suy luận Random Forest (150 cây) & $13{,}316~\text{ms}$ \\
+Cập nhật Hybrid HMM ($6\times 6$) & $0{,}065~\text{ms}$ \\
+\midrule
+\textbf{Tổng thuật toán PC ($T_{\text{algo}}$)} & \textbf{13,520\,ms} \\
+Broker Mosquitto nội bộ (1 chiều) & $0{,}288~\text{ms}$ \\
+Cửa sổ gom mẫu BLE trên chip Tag & $400{,}0~\text{ms}$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Bảng~\ref{tab:latency} cho thấy điểm nghẽn độ trễ \emph{không nằm ở thuật toán Học máy}. Toàn bộ chuỗi suy luận trên máy tính (giải mã JSON, trích xuất 6 đặc trưng, chạy 150 cây Random Forest và cập nhật HMM) chỉ tiêu tốn trung bình \textbf{13,520 ms} (chiếm $3{,}38\%$ chu kỳ $400~\text{ms}$ giữa hai gói tin), trong đó riêng tầng HMM chỉ mất $0{,}065~\text{ms}$. Broker Mosquitto cục bộ cũng chỉ thêm $0{,}288~\text{ms}$. Phần thời gian lớn nhất đến từ cửa sổ gom mẫu $400~\text{ms}$ trên chip ESP32-S3 nhằm bảo đảm thu đủ gói trên cả ba kênh quảng bá 37/38/39 mà không bị xung đột với quá trình truyền Wi-Fi. Trong vận hành trực tuyến trên giao diện Pygame, hệ thống định vị ổn định khi đứng yên và nhanh chóng hội tụ về đúng Zone sau $1\text{--}2~\text{s}$ khi di chuyển.
+
+\textbf{Hạn chế và hướng phát triển:} Hạn chế lớn nhất hiện tại đến từ cấu hình 3 Anchor chưa đối xứng hoàn toàn cho phòng chính ($Z_1$ và $Z_2$ gần như cách đều $A_3$). Trong nghiên cứu tiếp theo, việc bổ sung Anchor thứ 4 $A_4$ tại góc trên-phải phòng chính $(3{,}23,\, 0{,}00)~\text{m}$ sẽ phá vỡ sự đối xứng này và nâng Recall của $Z_2$. Bên cạnh đó, tối ưu truyền thông sang UDP để rút ngắn cửa sổ quét xuống $200\text{--}250~\text{ms}$ hoặc kết hợp cảm biến quán tính IMU phát hiện bước chân sẽ giúp giảm thêm độ trễ phản hồi khi di chuyển.
+
+\textbf{Kết luận:} Báo cáo đã thiết kế và đánh giá trọn vẹn hệ thống định vị trong nhà 6-Zone bằng BLE RSSI từ phần cứng ESP32, bộ 6 đặc trưng (giá trị cực đại và hiệu cặp RSSI), đến mô hình lai \textbf{Hybrid RF--HMM}. Kết quả kiểm thử 5-Fold Block CV khẳng định hệ thống đạt độ chính xác $81{,}44\%$, vượt trội so với HMM Gaussian truyền thống, không xảy ra lỗi nhảy xuyên tường trực tiếp vào phòng tắm và chỉ tiêu tốn $13{,}52~\text{ms}$ xử lý cho mỗi khung dữ liệu.
+
+% ==============================================================================
+% TÀI LIỆU THAM KHẢO (CHUẨN IEEE — 100% ĐÃ ĐƯỢC TRÍCH DẪN TRONG BÀI)
+% ==============================================================================
+\begin{thebibliography}{00}
+\bibitem{liu2007survey} H.~Liu, H.~Darabi, P.~Banerjee, and J.~Liu, ``Survey of wireless indoor positioning techniques and systems,'' \textit{IEEE Trans. Syst., Man, Cybern., Part C (Appl. Rev.)}, vol.~37, no.~6, pp.~1067--1080, Nov. 2007.
+\bibitem{zafari2019survey} F.~Zafari, A.~Gkelias, and K.~K. Leung, ``A survey of indoor localization systems and technologies,'' \textit{IEEE Commun. Surveys Tuts.}, vol.~21, no.~3, pp.~2568--2599, 3rd Quart., 2019.
+\bibitem{faragher2015ble} R.~Faragher and R.~Harle, ``Location fingerprinting with Bluetooth Low Energy beacons,'' \textit{IEEE J. Sel. Areas Commun.}, vol.~33, no.~11, pp.~2418--2428, Nov. 2015.
+\bibitem{rappaport2002wireless} T.~S. Rappaport, \textit{Wireless Communications: Principles and Practice}, 2nd~ed. Upper Saddle River, NJ, USA: Prentice Hall, 2002.
+\bibitem{bahl2000radar} P.~Bahl and V.~N. Padmanabhan, ``RADAR: An in-building RF-based user location and tracking system,'' in \textit{Proc. IEEE INFOCOM}, vol.~2, Mar. 2000, pp.~775--784.
+\bibitem{breiman2001random} L.~Breiman, ``Random forests,'' \textit{Mach. Learn.}, vol.~45, no.~1, pp.~5--32, Oct. 2001.
+\bibitem{rabiner1989tutorial} L.~R. Rabiner, ``A tutorial on hidden Markov models and selected applications in speech recognition,'' \textit{Proc. IEEE}, vol.~77, no.~2, pp.~257--286, Feb. 1989.
+\bibitem{bourlard1994hybrid} H.~A. Bourlard and N.~Morgan, \textit{Connectionist Speech Recognition: A Hybrid Approach}. Norwell, MA, USA: Kluwer Academic, 1994.
+\end{thebibliography}
+
+\end{document}
